@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f6f1">
+    <title>Tewiwi Bakehouse — Operasional</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <section id="login-screen" class="login-screen">
+      <div class="login-card">
+        <div class="brand-mark">t</div>
+        <p class="eyebrow">TEWIWI BAKEHOUSE</p>
+        <h1>Selamat datang<br>kembali.</h1>
+        <p class="muted">Masuk untuk mengelola operasional bakehouse.</p>
+        <form id="login-form" class="stack-form">
+          <label>Email<input name="email" type="email" autocomplete="username" value="owner@tewiwi.test" required></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" value="Admin123!" required></label>
+          <button class="button button-dark" type="submit">Masuk ke dashboard <span>→</span></button>
+          <p id="login-error" class="form-error" aria-live="polite"></p>
+        </form>
+        <p class="login-hint">Akun demo tersedia di README proyek.</p>
+      </div>
+      <div class="login-art">
+        <div class="art-caption"><span>BAKED SLOW,</span><br><span>SHARED WARM.</span></div>
+        <div class="bread-illustration" aria-hidden="true">
+          <div class="loaf loaf-one"><i></i><i></i><i></i></div>
+          <div class="loaf loaf-two"><i></i><i></i></div>
+          <div class="crumb crumb-one"></div><div class="crumb crumb-two"></div><div class="crumb crumb-three"></div>
+        </div>
+        <p class="art-note">Dibuat dengan waktu, disajikan dengan hati.</p>
+      </div>
+    </section>
+
+    <div id="app-shell" class="app-shell hidden">
+      <aside class="sidebar">
+        <a class="brand" href="#" data-page="dashboard">
+          <span class="brand-mark small">t</span>
+          <span><strong>tewiwi</strong><small>BAKEHOUSE</small></span>
+        </a>
+        <p class="nav-caption">MENU UTAMA</p>
+        <nav class="navigation" aria-label="Navigasi utama">
+          <button class="nav-link active" data-page="dashboard"><span class="nav-icon">⌂</span> Ringkasan</button>
+          <button class="nav-link" data-page="orders"><span class="nav-icon">▤</span> Pesanan</button>
+          <button class="nav-link" data-page="products"><span class="nav-icon">◈</span> Produk</button>
+          <button class="nav-link" data-page="inventory"><span class="nav-icon">▦</span> Bahan baku</button>
+          <button class="nav-link" data-page="finance"><span class="nav-icon">↗</span> Keuangan</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="sidebar-note"><span class="note-dot"></span><span><strong>Sistem aktif</strong><small>Data tersinkron</small></span></div>
+          <button id="logout-button" class="logout-button">↪ <span>Keluar</span></button>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb"><span>TEWIWI BAKEHOUSE</span><b>/</b><strong id="page-label">Ringkasan</strong></div>
+          <div class="topbar-right"><span id="today-label" class="today-label"></span><span class="avatar" id="user-avatar">T</span><span id="user-name" class="user-name">Owner</span></div>
+        </header>
+        <section id="page-content" class="page-content"></section>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
