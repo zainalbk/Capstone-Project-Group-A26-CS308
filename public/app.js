@@ -5,6 +5,12 @@ const state = {
   products: [],
   orders: [],
   ingredients: [],
+  recipes: [],
+  employees: [],
+  commissions: [],
+  financeSettings: { net_revenue_percentage: 100 },
+  editingOrderId: null,
+  editingProductId: null,
   revenue: { summary: { total: 0, transaction_count: 0 }, transactions: [], by_product: [] }
 };
 
@@ -62,16 +68,24 @@ function logout() {
 }
 
 async function loadData() {
-  const [products, orders, ingredients, revenue] = await Promise.all([
+  const [products, orders, ingredients, recipes, revenue, employees, commissions, financeSettings] = await Promise.all([
     api("/products"),
     api("/orders"),
     api("/inventory/ingredients"),
-    api("/finance/revenue")
+    api("/inventory/recipes"),
+    api("/finance/revenue"),
+    api("/finance/employees"),
+    api("/finance/commissions"),
+    api("/finance/settings")
   ]);
   state.products = products || [];
   state.orders = orders || [];
   state.ingredients = ingredients || [];
+  state.recipes = recipes || [];
   state.revenue = revenue || { summary: { total: 0, transaction_count: 0 }, transactions: [], by_product: [] };
+  state.employees = employees || [];
+  state.commissions = commissions || [];
+  state.financeSettings = financeSettings || { net_revenue_percentage: 100 };
 }
 
 function statusPill(status) {
@@ -89,9 +103,9 @@ function orderRows(orders, limit = 0) {
   return rows.map((order) => {
     const itemText = (order.items || []).map((item) => `${escapeHtml(item.product_name)} × ${item.quantity}`).join(", ");
     const actions = order.status === "pending"
-      ? `<button class="row-action" data-status="confirmed" data-id="${order.id}">Konfirmasi</button> <button class="row-action danger" data-status="cancelled" data-id="${order.id}">Batal</button>`
+      ? `<button class="row-action" data-edit-order="${order.id}">Ubah</button> <button class="row-action" data-status="confirmed" data-id="${order.id}">Konfirmasi</button> <button class="row-action danger" data-status="cancelled" data-id="${order.id}">Batal</button>`
       : order.status === "confirmed"
-        ? `<button class="row-action" data-status="completed" data-id="${order.id}">Selesaikan</button> <button class="row-action danger" data-status="cancelled" data-id="${order.id}">Batal</button>`
+        ? `<button class="row-action" data-edit-order="${order.id}">Ubah</button> <button class="row-action" data-status="completed" data-id="${order.id}">Selesaikan</button> <button class="row-action danger" data-status="cancelled" data-id="${order.id}">Batal</button>`
         : "—";
     return `<tr>
       <td><strong>#${order.id} · ${escapeHtml(order.customer_name)}</strong><br><span class="muted">${itemText}</span></td>
@@ -147,7 +161,12 @@ function renderDashboard() {
         <div class="stock-list">${stockRows(state.ingredients.slice(0, 5))}</div>
         <div style="margin-top:16px">${insights}</div>
       </section>
-    </div>`;
+    </div>
+    <section class="panel ai-panel">
+      <div class="panel-header"><div><h2>Ringkasan & prediksi</h2><p>Analisis historis lokal dan rekomendasi operasional.</p></div></div>
+      <div class="ai-actions"><button id="generate-insights" class="button-outline" type="button">Buat ringkasan operasional</button><button id="generate-forecast" class="button-outline" type="button">Prediksi pengiriman berikutnya</button></div>
+      <div id="ai-results" class="ai-results muted">Pilih analisis untuk melihat kondisi stok, tren pesanan, dan saran persiapan.</div>
+    </section>`;
 }
 
 function productOptions(selected = "") {
@@ -156,11 +175,41 @@ function productOptions(selected = "") {
   return active.map((product) => `<option value="${product.id}" ${String(product.id) === String(selected) ? "selected" : ""}>${escapeHtml(product.name)} · ${currency(product.selling_price)}</option>`).join("");
 }
 
-function lineItemHtml() {
-  return `<div class="line-item"><select class="line-product" required>${productOptions()}</select><input class="line-quantity" type="number" min="1" value="1" required aria-label="Jumlah produk"><button class="remove-line" type="button" aria-label="Hapus produk">×</button></div>`;
+function lineItemHtml(productId = "", quantity = 1) {
+  return `<div class="line-item"><select class="line-product" required>${productOptions(productId)}</select><input class="line-quantity" type="number" min="1" value="${quantity}" required aria-label="Jumlah produk"><button class="remove-line" type="button" aria-label="Hapus produk">×</button></div>`;
+}
+
+function scheduledDates() {
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  const dates = [];
+  while (dates.length < 2) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    if ([2, 5].includes(date.getUTCDay())) dates.push(date.toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+function updateSchedulePreview() {
+  const input = $("#delivery-date-input");
+  const preview = $("#delivery-capacity");
+  if (!input || !preview || !input.value) return;
+  const date = input.value;
+  const rows = state.products.filter((product) => product.status === "ACTIVE").map((product) => {
+    const booked = state.orders.reduce((total, order) => {
+      if (order.delivery_date !== date || !["confirmed", "completed"].includes(order.status) ||
+          Number(order.id) === Number(state.editingOrderId)) return total;
+      return total + (order.items || []).reduce((quantity, item) =>
+        quantity + (Number(item.product_id) === Number(product.id) ? Number(item.quantity) : 0), 0);
+    }, 0);
+    const remaining = Math.max(0, Number(product.quota_limit) - booked);
+    return `<span class="capacity-chip ${remaining === 0 ? "capacity-full" : ""}">${escapeHtml(product.name)}: ${remaining}/${product.quota_limit} tersisa</span>`;
+  });
+  preview.innerHTML = `<span class="capacity-caption">Kuota terkonfirmasi · ${dateLabel(date)}</span>${rows.join("") || '<span class="muted">Belum ada produk aktif.</span>'}`;
 }
 
 function renderOrders() {
+  const [firstSchedule, secondSchedule] = scheduledDates();
   return `${pageHeading("MANAJEMEN PESANAN", "Daftar pesanan", "Kelola pesanan pelanggan dan jadwal pengiriman.")}
     <div class="split-layout">
       <section class="panel">
@@ -178,12 +227,14 @@ function renderOrders() {
         <form id="order-form" class="form-grid">
           <label class="full">Nama pelanggan<input name="customer_name" placeholder="Contoh: Aisyah Putri" required></label>
           <label>Tanggal pesan<input name="order_date" type="date" value="${today()}" required></label>
-          <label>Tanggal kirim<input name="delivery_date" type="date" required></label>
-          <label>Metode pengiriman<select name="delivery_method"><option>Delivery</option><option>Pickup</option><option>Custom</option></select></label>
+          <label>Tanggal kirim<input id="delivery-date-input" name="delivery_date" type="date" value="${firstSchedule}" required></label>
+          <div class="schedule-tools full"><span class="field-label">Jadwal rutin:</span><button type="button" class="schedule-choice" data-schedule-date="${firstSchedule}">${dateLabel(firstSchedule)}</button><button type="button" class="schedule-choice" data-schedule-date="${secondSchedule}">${dateLabel(secondSchedule)}</button><span class="muted">Pilih tanggal lain untuk permintaan khusus.</span></div>
+          <div id="delivery-capacity" class="delivery-capacity full"></div>
+          <label>Metode pengiriman<select name="delivery_method"><option>Kurir instan</option><option>Same day</option><option>Paxel</option><option>Pick up</option></select></label>
           <label>Status awal<select name="status"><option value="pending">Menunggu</option><option value="confirmed">Konfirmasi sekarang</option></select></label>
           <div class="full"><span class="field-label">Produk yang dipesan</span><div id="line-items" class="line-items">${lineItemHtml()}</div><button id="add-line" type="button" class="text-button" style="margin-top:10px">＋ Tambah produk</button></div>
           <label class="full">Catatan (opsional)<input name="notes" placeholder="Catatan tambahan untuk pesanan"></label>
-          <div class="full form-actions"><button class="button-primary" type="submit">Simpan pesanan</button></div>
+          <div class="full form-actions"><button id="order-submit" class="button-primary" type="submit">Simpan pesanan</button><button id="cancel-order-edit" class="button-outline hidden" type="button">Batal ubah</button></div>
         </form>
       </section>
     </div>`;
@@ -193,19 +244,19 @@ function renderProducts() {
   const rows = state.products.length ? state.products.map((product) => `<tr>
     <td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td>
     <td>${currency(product.selling_price)}</td><td>${product.quota_limit} slot / pcs</td><td>${statusPill(product.status)}</td>
-    <td>${product.status === "ACTIVE" && state.user?.role === "OWNER" ? `<button class="row-action danger" data-deactivate-product="${product.id}">Nonaktifkan</button>` : "—"}</td></tr>`).join("") : `<tr><td class="empty-row" colspan="6">Belum ada produk terdaftar.</td></tr>`;
+    <td>${product.status === "ACTIVE" ? `<button class="row-action" data-edit-product="${product.id}">Ubah</button>${state.user?.role === "OWNER" ? ` <button class="row-action danger" data-deactivate-product="${product.id}">Nonaktifkan</button>` : ""}` : "—"}</td></tr>`).join("") : `<tr><td class="empty-row" colspan="6">Belum ada produk terdaftar.</td></tr>`;
   return `${pageHeading("KATALOG", "Produk", "Atur produk, harga jual, dan kuota pengiriman.")}
     <div class="split-layout">
       <section class="panel"><div class="panel-header"><div><h2>Semua produk</h2><p>Kuota berlaku untuk setiap tanggal pengiriman.</p></div></div>
         <div class="table-wrap"><table><thead><tr><th>Nama produk</th><th>Kategori</th><th>Harga</th><th>Kuota</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table></div>
       </section>
-      <section class="panel form-panel"><h2>Tambah produk</h2><p>Produk baru langsung tersedia untuk pesanan.</p>
+      <section class="panel form-panel"><h2 id="product-form-title">Tambah produk</h2><p>Atur harga jual dan kuota tiap tanggal pengiriman.</p>
         <form id="product-form" class="form-grid">
           <label class="full">Nama produk<input name="name" required placeholder="Nama produk"></label>
           <label class="full">Kategori<input name="category" required placeholder="Roti, Brownies, dll."></label>
           <label>Harga jual (Rp)<input name="selling_price" type="number" min="0" required></label>
           <label>Batas kuota<input name="quota_limit" type="number" min="0" required></label>
-          <div class="full form-actions"><button class="button-primary" type="submit">Simpan produk</button></div>
+          <div class="full form-actions"><button id="product-submit" class="button-primary" type="submit">Simpan produk</button><button id="cancel-product-edit" class="button-outline hidden" type="button">Batal ubah</button></div>
         </form>
       </section>
     </div>`;
@@ -217,6 +268,7 @@ function renderInventory() {
     <td>${Number(item.minimum_stock).toLocaleString("id-ID")} ${escapeHtml(item.unit)}</td>
     <td>${Number(item.stock) <= Number(item.minimum_stock) ? '<span class="status status-pending">Restok</span>' : '<span class="status status-active">Cukup</span>'}</td></tr>`).join("") : `<tr><td class="empty-row" colspan="4">Belum ada bahan baku.</td></tr>`;
   const options = state.ingredients.map((item) => `<option value="${item.id}">${escapeHtml(item.name)} (${escapeHtml(item.unit)})</option>`).join("");
+  const recipeRows = state.recipes.length ? state.recipes.map((recipe) => `<tr><td>${escapeHtml(recipe.product_name)}</td><td>${escapeHtml(recipe.ingredient_name)}</td><td>${Number(recipe.ingredient_quantity).toLocaleString("id-ID")} ${escapeHtml(recipe.unit)}</td><td>per ${Number(recipe.batch_quantity)} produk</td></tr>`).join("") : '<tr><td colspan="4" class="empty-row">Resep belum dicatat.</td></tr>';
   return `${pageHeading("INVENTARIS", "Bahan baku", "Pantau persediaan dan catat setiap pergerakan stok.")}
     <div class="split-layout">
       <section class="panel"><div class="panel-header"><div><h2>Stok saat ini</h2><p>Stok otomatis diperhitungkan saat pesanan dikonfirmasi.</p></div></div>
@@ -242,14 +294,39 @@ function renderInventory() {
           </form>
         </section>
       </div>
-    </div>`;
+    </div>
+    <section class="panel recipe-panel">
+      <div class="panel-header"><div><h2>Resep & kebutuhan bahan</h2><p>Takaran per jumlah produk; kebutuhan dihitung otomatis saat pesanan dikonfirmasi.</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Produk</th><th>Bahan</th><th>Takaran</th><th>Batch</th></tr></thead><tbody>${recipeRows}</tbody></table></div>
+      <form id="recipe-form" class="form-grid recipe-form">
+        <label class="full">Produk<select name="product_id" required>${productOptions()}</select></label>
+        <div class="full"><span class="field-label">Bahan dalam resep</span><div id="recipe-lines" class="line-items">${recipeLineHtml()}</div><button id="add-recipe-line" type="button" class="text-button" style="margin-top:10px">＋ Tambah bahan</button></div>
+        <div class="full form-actions"><button class="button-primary" type="submit">Simpan resep produk</button></div>
+      </form>
+    </section>`;
+}
+
+function recipeLineHtml() {
+  const options = state.ingredients.map((item) =>
+    `<option value="${item.id}">${escapeHtml(item.name)} (${escapeHtml(item.unit)})</option>`
+  ).join("");
+  return `<div class="recipe-line"><select class="recipe-ingredient" required>${options || '<option value="">Tambahkan bahan baku dahulu</option>'}</select><input class="recipe-batch" type="number" min="0.01" step="0.01" value="14" aria-label="Jumlah produk per batch" required><input class="recipe-quantity" type="number" min="0" step="0.01" placeholder="Takaran bahan" required><button class="remove-line" type="button" aria-label="Hapus bahan">×</button></div>`;
 }
 
 function renderFinance() {
   const transactions = state.revenue.transactions || [];
   const products = state.revenue.by_product || [];
+  const employees = state.employees || [];
+  const commissions = state.commissions || [];
+  const employeeRows = employees.length ? employees.map((employee) => `<tr>
+    <td><strong>${escapeHtml(employee.name)}</strong></td><td>${employee.commission_method === "PERCENTAGE" ? `${employee.commission_rate}%` : currency(employee.commission_rate)}</td>
+    <td>${statusPill(employee.status)}</td><td><button class="row-action" data-edit-employee="${employee.id}">Ubah</button></td></tr>`).join("") : '<tr><td colspan="4" class="empty-row">Belum ada karyawan.</td></tr>';
+  const commissionRows = commissions.length ? commissions.map((commission) => `<tr>
+    <td>${escapeHtml(commission.employee_name)}</td><td>${escapeHtml(commission.period || "—")}</td><td>${currency(commission.commission_value)}</td>
+    <td>${commission.payment_status === "PAID" ? '<span class="status status-active">Dibayar</span>' : '<span class="status status-pending">Belum dibayar</span>'}</td>
+    <td>${state.user?.role === "OWNER" ? `<button class="row-action" data-payment-status="${commission.payment_status === "PAID" ? "UNPAID" : "PAID"}" data-commission-id="${commission.id}">${commission.payment_status === "PAID" ? "Tandai belum dibayar" : "Tandai dibayar"}</button>` : "—"}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-row">Belum ada komisi yang dihitung.</td></tr>';
   return `${pageHeading("RINGKASAN PENJUALAN", "Keuangan", "Lihat omzet dari pesanan yang telah dikonfirmasi.")}
-    <section class="revenue-hero"><div><span>Total omzet tercatat</span><strong>${currency(state.revenue.summary?.total)}</strong></div><div class="hero-side">${state.revenue.summary?.transaction_count || 0}<br>transaksi</div></section>
+    <section class="revenue-hero"><div><span>Omzet kotor</span><strong>${currency(state.revenue.summary?.gross_total ?? state.revenue.summary?.total)}</strong><small>Omzet bersih ${state.revenue.summary?.net_revenue_percentage ?? 100}% · ${currency(state.revenue.summary?.net_total ?? state.revenue.summary?.total)}</small></div><div class="hero-side">${state.revenue.summary?.transaction_count || 0}<br>transaksi</div></section>
     <div class="finance-grid">
       <section class="panel"><div class="panel-header"><div><h2>Penjualan per produk</h2><p>Produk pada transaksi tercatat.</p></div></div>
         <div class="table-wrap"><table><thead><tr><th>Produk</th><th>Terjual</th><th>Omzet</th></tr></thead><tbody>${products.length ? products.map((product) => `<tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${product.quantity}</td><td>${currency(product.revenue)}</td></tr>`).join("") : '<tr><td colspan="3" class="empty-row">Belum ada data penjualan.</td></tr>'}</tbody></table></div>
@@ -258,7 +335,35 @@ function renderFinance() {
         <div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Pelanggan</th><th>Omzet</th></tr></thead><tbody>${transactions.length ? transactions.slice(0, 8).map((transaction) => `<tr><td>${dateLabel(transaction.sale_date)}</td><td>${escapeHtml(transaction.customer_name)}</td><td><strong>${currency(transaction.total_revenue)}</strong></td></tr>`).join("") : '<tr><td colspan="3" class="empty-row">Belum ada transaksi.</td></tr>'}</tbody></table></div>
       </section>
     </div>
-    <div class="alert-box">Omzet hanya menghitung pesanan dengan status dikonfirmasi atau selesai. Aturan komisi dapat dikelola melalui API.</div>`;
+    <div class="finance-management">
+      <section class="panel form-panel">
+        <h2>Persentase omzet bersih</h2><p>Hitung estimasi omzet bersih dari omzet kotor terkonfirmasi.</p>
+        <form id="finance-settings-form" class="inline-form"><label>Persentase bersih (%)<input name="net_revenue_percentage" type="number" min="0" max="100" step="0.1" value="${Number(state.financeSettings.net_revenue_percentage)}" required></label><button class="button-primary" type="submit">Simpan persentase</button></form>
+      </section>
+      <section class="panel form-panel">
+        <h2>Komisi karyawan</h2><p>Atur tarif persentase atau nominal tetap; hitung berdasarkan penjualan terkonfirmasi per periode.</p>
+        <div class="table-wrap"><table><thead><tr><th>Karyawan</th><th>Tarif</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${employeeRows}</tbody></table></div>
+        <form id="employee-form" class="form-grid compact-form">
+          <input name="employee_id" type="hidden">
+          <label>Nama karyawan<input name="name" required></label>
+          <label>Metode<select name="commission_method"><option value="PERCENTAGE">Persentase</option><option value="FIXED">Nominal tetap</option></select></label>
+          <label>Tarif (% / Rp)<input name="commission_rate" type="number" min="0" step="0.01" value="5" required></label>
+          <label>Status<select name="status"><option value="ACTIVE">Aktif</option><option value="INACTIVE">Nonaktif</option></select></label>
+          <div class="full form-actions"><button id="employee-submit" class="button-primary" type="submit">Tambah karyawan</button><button id="cancel-employee-edit" class="button-outline hidden" type="button">Batal ubah</button></div>
+        </form>
+      </section>
+      <section class="panel form-panel">
+        <h2>Hitung komisi periode</h2>
+        <form id="commission-form" class="form-grid compact-form">
+          <label class="full">Karyawan<select name="employee_id" required>${employees.filter((employee) => employee.status === "ACTIVE").map((employee) => `<option value="${employee.id}">${escapeHtml(employee.name)}</option>`).join("") || '<option value="">Tambahkan karyawan aktif</option>'}</select></label>
+          <label>Periode<input name="period" type="month" value="${today().slice(0, 7)}" required></label>
+          <label>Tanggal mulai<input name="start_date" type="date" value="${today().slice(0, 8)}01" required></label>
+          <label class="full">Tanggal akhir<input name="end_date" type="date" value="${today()}" required></label>
+          <div class="full form-actions"><button class="button-primary" type="submit">Hitung komisi</button></div>
+        </form>
+        <div class="table-wrap"><table><thead><tr><th>Karyawan</th><th>Periode</th><th>Komisi</th><th>Pembayaran</th><th>Aksi</th></tr></thead><tbody>${commissionRows}</tbody></table></div>
+      </section>
+    </div>`;
 }
 
 const pageTitles = { dashboard: "Ringkasan", orders: "Pesanan", products: "Produk", inventory: "Bahan baku", finance: "Keuangan" };
@@ -282,11 +387,75 @@ async function refresh() {
   render();
 }
 
+function resetOrderForm() {
+  const form = $("#order-form");
+  if (!form) return;
+  state.editingOrderId = null;
+  form.reset();
+  $("#line-items").innerHTML = lineItemHtml();
+  $("#order-submit").textContent = "Simpan pesanan";
+  $("#cancel-order-edit").classList.add("hidden");
+  updateSchedulePreview();
+}
+
+function editOrder(orderId) {
+  const order = state.orders.find((item) => Number(item.id) === Number(orderId));
+  const form = $("#order-form");
+  if (!order || !form) return;
+  state.editingOrderId = order.id;
+  form.elements.namedItem("customer_name").value = order.customer_name;
+  form.elements.namedItem("order_date").value = order.order_date;
+  form.elements.namedItem("delivery_date").value = order.delivery_date;
+  form.elements.namedItem("notes").value = order.notes || "";
+  const method = form.elements.namedItem("delivery_method");
+  if (![...method.options].some((option) => option.value === order.delivery_method)) {
+    method.add(new Option(order.delivery_method, order.delivery_method));
+  }
+  method.value = order.delivery_method;
+  form.elements.namedItem("status").value = order.status;
+  $("#line-items").innerHTML = order.items.map((item) => lineItemHtml(item.product_id, item.quantity)).join("");
+  $("#order-submit").textContent = "Simpan perubahan";
+  $("#cancel-order-edit").classList.remove("hidden");
+  updateSchedulePreview();
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function resetProductForm() {
+  const form = $("#product-form");
+  if (!form) return;
+  state.editingProductId = null;
+  form.reset();
+  $("#product-form-title").textContent = "Tambah produk";
+  $("#product-submit").textContent = "Simpan produk";
+  $("#cancel-product-edit").classList.add("hidden");
+}
+
+function editProduct(productId) {
+  const product = state.products.find((item) => Number(item.id) === Number(productId));
+  const form = $("#product-form");
+  if (!product || !form) return;
+  state.editingProductId = product.id;
+  form.elements.namedItem("name").value = product.name;
+  form.elements.namedItem("category").value = product.category;
+  form.elements.namedItem("selling_price").value = product.selling_price;
+  form.elements.namedItem("quota_limit").value = product.quota_limit;
+  $("#product-form-title").textContent = "Ubah produk";
+  $("#product-submit").textContent = "Simpan perubahan";
+  $("#cancel-product-edit").classList.remove("hidden");
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function bindPageEvents() {
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => setPage(button.dataset.go)));
 
   const orderForm = $("#order-form");
   if (orderForm) {
+    updateSchedulePreview();
+    $("#delivery-date-input").addEventListener("change", updateSchedulePreview);
+    $$(".schedule-choice").forEach((button) => button.addEventListener("click", () => {
+      $("#delivery-date-input").value = button.dataset.scheduleDate;
+      updateSchedulePreview();
+    }));
     $("#add-line").addEventListener("click", () => $("#line-items").insertAdjacentHTML("beforeend", lineItemHtml()));
     $("#line-items").addEventListener("click", (event) => {
       if (event.target.closest(".remove-line")) {
@@ -306,8 +475,8 @@ function bindPageEvents() {
       });
       const items = [...itemTotals].map(([product_id, quantity]) => ({ product_id, quantity }));
       try {
-        await api("/orders", {
-          method: "POST",
+        await api(state.editingOrderId ? `/orders/${state.editingOrderId}` : "/orders", {
+          method: state.editingOrderId ? "PUT" : "POST",
           body: JSON.stringify({
             customer_name: form.get("customer_name"),
             order_date: form.get("order_date"),
@@ -318,10 +487,12 @@ function bindPageEvents() {
             items
           })
         });
-        showToast("Pesanan berhasil disimpan.");
+        showToast(state.editingOrderId ? "Pesanan berhasil diperbarui." : "Pesanan berhasil disimpan.");
+        state.editingOrderId = null;
         await refresh();
       } catch (error) { showToast(error.message, true); }
     });
+    $("#cancel-order-edit").addEventListener("click", resetOrderForm);
     $("#order-status-filter").addEventListener("change", filterOrders);
     $("#order-date-filter").addEventListener("change", filterOrders);
     $("#clear-order-filter").addEventListener("click", () => {
@@ -330,6 +501,11 @@ function bindPageEvents() {
       filterOrders();
     });
     $("#orders-table").addEventListener("click", async (event) => {
+      const editButton = event.target.closest("[data-edit-order]");
+      if (editButton) {
+        editOrder(editButton.dataset.editOrder);
+        return;
+      }
       const button = event.target.closest("[data-status]");
       if (!button) return;
       try {
@@ -343,21 +519,25 @@ function bindPageEvents() {
   }
 
   const productForm = $("#product-form");
-  if (productForm) productForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(productForm);
-    try {
-      await api("/products", {
-        method: "POST",
-        body: JSON.stringify({
-          name: form.get("name"), category: form.get("category"),
-          selling_price: Number(form.get("selling_price")), quota_limit: Number(form.get("quota_limit"))
-        })
-      });
-      showToast("Produk berhasil ditambahkan.");
-      await refresh();
-    } catch (error) { showToast(error.message, true); }
-  });
+  if (productForm) {
+    productForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = new FormData(productForm);
+      try {
+        await api(state.editingProductId ? `/products/${state.editingProductId}` : "/products", {
+          method: state.editingProductId ? "PUT" : "POST",
+          body: JSON.stringify({
+            name: form.get("name"), category: form.get("category"),
+            selling_price: Number(form.get("selling_price")), quota_limit: Number(form.get("quota_limit"))
+          })
+        });
+        showToast(state.editingProductId ? "Produk berhasil diperbarui." : "Produk berhasil ditambahkan.");
+        state.editingProductId = null;
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+    });
+    $("#cancel-product-edit").addEventListener("click", resetProductForm);
+  }
 
   const stockForm = $("#stock-form");
   if (stockForm) {
@@ -396,15 +576,180 @@ function bindPageEvents() {
     } catch (error) { showToast(error.message, true); }
   });
 
-  $("#page-content").addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-deactivate-product]");
-    if (!button) return;
-    if (!confirm("Nonaktifkan produk ini?")) return;
+  const recipeForm = $("#recipe-form");
+  if (recipeForm) {
+    $("#add-recipe-line").addEventListener("click", () =>
+      $("#recipe-lines").insertAdjacentHTML("beforeend", recipeLineHtml())
+    );
+    $("#recipe-lines").addEventListener("click", (event) => {
+      if (event.target.closest(".remove-line") && $$(".recipe-line", $("#recipe-lines")).length > 1) {
+        event.target.closest(".recipe-line").remove();
+      }
+    });
+    recipeForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const recipes = $$(".recipe-line", $("#recipe-lines")).map((row) => {
+        const ingredient = state.ingredients.find((item) =>
+          Number(item.id) === Number($(".recipe-ingredient", row).value)
+        );
+        return {
+          ingredient_id: Number($(".recipe-ingredient", row).value),
+          batch_quantity: Number($(".recipe-batch", row).value),
+          ingredient_quantity: Number($(".recipe-quantity", row).value),
+          unit: ingredient?.unit || ""
+        };
+      });
+      try {
+        await api(`/inventory/products/${recipeForm.elements.namedItem("product_id").value}/recipes`, {
+          method: "PUT",
+          body: JSON.stringify({ recipes })
+        });
+        showToast("Resep produk berhasil disimpan.");
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+    });
+  }
+
+  const settingsForm = $("#finance-settings-form");
+  if (settingsForm) settingsForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(settingsForm);
     try {
-      await api(`/products/${button.dataset.deactivateProduct}`, { method: "DELETE" });
-      showToast("Produk dinonaktifkan.");
+      await api("/finance/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ net_revenue_percentage: Number(form.get("net_revenue_percentage")) })
+      });
+      showToast("Persentase omzet bersih disimpan.");
       await refresh();
     } catch (error) { showToast(error.message, true); }
+  });
+
+  const employeeForm = $("#employee-form");
+  if (employeeForm) {
+    employeeForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = new FormData(employeeForm);
+      const employeeId = form.get("employee_id");
+      try {
+        await api(employeeId ? `/finance/employees/${employeeId}` : "/finance/employees", {
+          method: employeeId ? "PUT" : "POST",
+          body: JSON.stringify({
+            name: form.get("name"),
+            commission_method: form.get("commission_method"),
+            commission_rate: Number(form.get("commission_rate")),
+            status: form.get("status")
+          })
+        });
+        showToast(employeeId ? "Karyawan berhasil diperbarui." : "Karyawan berhasil ditambahkan.");
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+    });
+    $("#cancel-employee-edit").addEventListener("click", () => {
+      employeeForm.reset();
+      employeeForm.elements.namedItem("employee_id").value = "";
+      $("#employee-submit").textContent = "Tambah karyawan";
+      $("#cancel-employee-edit").classList.add("hidden");
+    });
+  }
+
+  const commissionForm = $("#commission-form");
+  if (commissionForm) commissionForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(commissionForm);
+    try {
+      const result = await api("/finance/commissions/calculate", {
+        method: "POST",
+        body: JSON.stringify({
+          employee_id: Number(form.get("employee_id")),
+          period: form.get("period"),
+          start_date: form.get("start_date"),
+          end_date: form.get("end_date")
+        })
+      });
+      showToast(`${result.count} komisi dihitung · ${currency(result.total)}.`);
+      await refresh();
+    } catch (error) { showToast(error.message, true); }
+  });
+
+  const insightsButton = $("#generate-insights");
+  if (insightsButton) insightsButton.addEventListener("click", async () => {
+    const result = $("#ai-results");
+    result.textContent = "Menganalisis stok dan pesanan…";
+    try {
+      const insight = await api("/ai/insights", { method: "POST", body: JSON.stringify({}) });
+      result.innerHTML = `<strong>${escapeHtml(insight.summary)}</strong><ul>${(insight.recommendations || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+    } catch (error) {
+      result.textContent = error.message;
+      showToast(error.message, true);
+    }
+  });
+
+  const forecastButton = $("#generate-forecast");
+  if (forecastButton) forecastButton.addEventListener("click", async () => {
+    const result = $("#ai-results");
+    result.textContent = "Menghitung prediksi dari histori pesanan…";
+    try {
+      const forecast = await api("/ai/predictions", {
+        method: "POST",
+        body: JSON.stringify({ delivery_date: scheduledDates()[0] })
+      });
+      if (Array.isArray(forecast.predictions)) {
+        const rows = forecast.predictions.map((item) =>
+          `<li><strong>${escapeHtml(item.product_name)}</strong>: ${Number(item.predicted_quantity)} pcs (rata-rata ${Number(item.historical_average)})</li>`
+        ).join("");
+        result.innerHTML = `<strong>Prediksi ${dateLabel(forecast.delivery_date)}</strong><ul>${rows}</ul><p class="muted">${forecast.history_available ? `Baseline tren hari yang sama · ${forecast.training_dates} minggu historis.` : escapeHtml(forecast.warning || "Histori belum tersedia.")}</p>`;
+      } else {
+        result.textContent = JSON.stringify(forecast);
+      }
+    } catch (error) {
+      result.textContent = error.message;
+      showToast(error.message, true);
+    }
+  });
+
+  $("#page-content").addEventListener("click", async (event) => {
+    const editProductButton = event.target.closest("[data-edit-product]");
+    if (editProductButton) {
+      editProduct(editProductButton.dataset.editProduct);
+      return;
+    }
+    const button = event.target.closest("[data-deactivate-product]");
+    if (button) {
+      if (!confirm("Nonaktifkan produk ini?")) return;
+      try {
+        await api(`/products/${button.dataset.deactivateProduct}`, { method: "DELETE" });
+        showToast("Produk dinonaktifkan.");
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+      return;
+    }
+
+    const editEmployeeButton = event.target.closest("[data-edit-employee]");
+    if (editEmployeeButton && employeeForm) {
+      const employee = state.employees.find((item) => Number(item.id) === Number(editEmployeeButton.dataset.editEmployee));
+      if (!employee) return;
+      employeeForm.elements.namedItem("employee_id").value = employee.id;
+      employeeForm.elements.namedItem("name").value = employee.name;
+      employeeForm.elements.namedItem("commission_method").value = employee.commission_method;
+      employeeForm.elements.namedItem("commission_rate").value = employee.commission_rate;
+      employeeForm.elements.namedItem("status").value = employee.status;
+      $("#employee-submit").textContent = "Simpan perubahan";
+      $("#cancel-employee-edit").classList.remove("hidden");
+      employeeForm.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    const paymentButton = event.target.closest("[data-commission-id]");
+    if (paymentButton) {
+      try {
+        await api(`/finance/commissions/${paymentButton.dataset.commissionId}/payment`, {
+          method: "PATCH",
+          body: JSON.stringify({ payment_status: paymentButton.dataset.paymentStatus })
+        });
+        showToast("Status pembayaran komisi diperbarui.");
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+    }
   });
 }
 

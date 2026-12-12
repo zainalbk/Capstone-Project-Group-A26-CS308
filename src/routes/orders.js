@@ -147,7 +147,9 @@ router.post("/", authorize("OWNER", "ADMIN"), async (req, res, next) => {
     const body = orderSchema.parse(req.body);
     const initialStatus = body.status || "pending";
     const orderId = await transaction(async () => {
-      if (initialStatus !== "cancelled") await validateQuota(body.delivery_date, body.items);
+      if (initialStatus === "confirmed" || initialStatus === "completed") {
+        await validateQuota(body.delivery_date, body.items);
+      }
       let totalPrice = 0;
       const resolvedItems = [];
       for (const item of body.items) {
@@ -195,7 +197,13 @@ router.put("/:id", authorize("OWNER", "ADMIN"), async (req, res, next) => {
     await transaction(async () => {
       const existing = await get("SELECT * FROM orders WHERE id=?", [req.params.id]);
       if (!existing) throw Object.assign(new Error("Pesanan tidak ditemukan"), { status: 404 });
-      if (body.status && body.status !== "cancelled") await validateQuota(body.delivery_date, body.items, req.params.id);
+      const nextStatus = body.status || existing.status;
+      if (nextStatus === "confirmed" || nextStatus === "completed") {
+        await validateQuota(body.delivery_date, body.items, req.params.id);
+      }
+      if (existing.status === "confirmed" || existing.status === "completed") {
+        await restoreCancelledStock(existing.id);
+      }
       await run("DELETE FROM order_items WHERE order_id=?", [req.params.id]);
       let totalPrice = 0;
       const resolvedItems = [];
@@ -209,20 +217,22 @@ router.put("/:id", authorize("OWNER", "ADMIN"), async (req, res, next) => {
       const inventoryStatus = requirements.some((row) => row.shortage > 0) ? "INSUFFICIENT" : "SUFFICIENT";
       await run(
         "UPDATE orders SET customer_name=?,order_date=?,delivery_date=?,delivery_method=?,status=?,total_price=?,notes=?,inventory_status=?,inventory_shortages=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
-        [body.customer_name, body.order_date, body.delivery_date, body.delivery_method, body.status || existing.status, totalPrice,
+        [body.customer_name, body.order_date, body.delivery_date, body.delivery_method, nextStatus, totalPrice,
          body.notes || null, inventoryStatus, requirements.some((row) => row.shortage > 0) ? JSON.stringify(requirements) : null, req.params.id]
       );
       for (const item of resolvedItems) {
         await run("INSERT INTO order_items (order_id,product_id,quantity,unit_price,subtotal) VALUES (?,?,?,?,?)",
           [req.params.id, item.product_id, item.quantity, item.unit_price, item.subtotal]);
       }
-      if (body.status === "confirmed" || body.status === "completed") {
-        await run("INSERT OR IGNORE INTO sales_records (order_id,sale_date,total_revenue,transaction_info) VALUES (?,?,?,?)",
-          [req.params.id, body.delivery_date, totalPrice, "Pesanan dikonfirmasi"]);
+      if (nextStatus === "confirmed" || nextStatus === "completed") {
+        await run(
+          `INSERT INTO sales_records (order_id,sale_date,total_revenue,transaction_info)
+           VALUES (?,?,?,?)
+           ON CONFLICT(order_id) DO UPDATE SET sale_date=excluded.sale_date,total_revenue=excluded.total_revenue`,
+          [req.params.id, body.delivery_date, totalPrice, "Pesanan dikonfirmasi"]
+        );
         await applyConfirmedStock(req.params.id, resolvedItems);
-      }
-      if (body.status === "cancelled" && existing.status !== "cancelled") {
-        await restoreCancelledStock(req.params.id);
+      } else {
         await run("DELETE FROM sales_records WHERE order_id=?", [req.params.id]);
       }
     });
@@ -247,7 +257,8 @@ router.patch("/:id/status", authorize("OWNER", "ADMIN"), async (req, res, next) 
           [order.id, order.delivery_date, order.total_price, "Pesanan dikonfirmasi"]);
         await applyConfirmedStock(order.id, items);
       }
-      if (body.status === "cancelled" && order.status !== "cancelled") {
+      if (!["confirmed", "completed"].includes(body.status) &&
+          ["confirmed", "completed"].includes(order.status)) {
         await restoreCancelledStock(order.id);
         await run("DELETE FROM sales_records WHERE order_id=?", [order.id]);
       }

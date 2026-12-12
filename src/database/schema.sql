@@ -114,6 +114,14 @@ CREATE TABLE IF NOT EXISTS sales_records (
   FOREIGN KEY (order_id) REFERENCES orders(id)
 );
 
+CREATE TABLE IF NOT EXISTS business_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value REAL NOT NULL
+);
+
+INSERT OR IGNORE INTO business_settings (setting_key,setting_value)
+VALUES ('net_revenue_percentage',100);
+
 CREATE INDEX IF NOT EXISTS idx_orders_delivery_date ON orders(delivery_date);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_order_items_product ON order_items(product_id);

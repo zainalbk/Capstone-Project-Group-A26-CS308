@@ -18,6 +18,10 @@ router.get("/revenue", async (req, res, next) => {
        FROM sales_records sr ${where}`,
       params
     );
+    const netPercentage = await get(
+      "SELECT setting_value FROM business_settings WHERE setting_key='net_revenue_percentage'"
+    );
+    const netRevenuePercentage = Number(netPercentage?.setting_value ?? 100);
     const transactions = await all(
       `SELECT sr.*,o.customer_name,o.status FROM sales_records sr JOIN orders o ON o.id=sr.order_id ${where}
        ORDER BY sr.sale_date DESC,sr.id DESC`,
@@ -33,8 +37,53 @@ router.get("/revenue", async (req, res, next) => {
        GROUP BY p.id,p.name ORDER BY revenue DESC`,
       params
     );
-    res.json({ success: true, message: "Ringkasan omzet", data: { summary, transactions, by_product: byProduct } });
+    res.json({
+      success: true,
+      message: "Ringkasan omzet",
+      data: {
+        summary: {
+          ...summary,
+          gross_total: Number(summary.total),
+          net_revenue_percentage: netRevenuePercentage,
+          net_total: Math.round(Number(summary.total) * netRevenuePercentage / 100)
+        },
+        transactions,
+        by_product: byProduct
+      }
+    });
   } catch (error) { next(error); }
+});
+
+router.get("/settings", async (_req, res, next) => {
+  try {
+    const setting = await get(
+      "SELECT setting_value FROM business_settings WHERE setting_key='net_revenue_percentage'"
+    );
+    res.json({
+      success: true,
+      message: "Pengaturan keuangan",
+      data: { net_revenue_percentage: Number(setting?.setting_value ?? 100) }
+    });
+  } catch (error) { next(error); }
+});
+
+router.patch("/settings", authorize("OWNER", "ADMIN"), async (req, res, next) => {
+  try {
+    const body = z.object({ net_revenue_percentage: z.number().min(0).max(100) }).parse(req.body);
+    await run(
+      `INSERT INTO business_settings (setting_key,setting_value) VALUES ('net_revenue_percentage',?)
+       ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value`,
+      [body.net_revenue_percentage]
+    );
+    res.json({
+      success: true,
+      message: "Persentase omzet bersih diperbarui",
+      data: { net_revenue_percentage: body.net_revenue_percentage }
+    });
+  } catch (error) {
+    if (error.name === "ZodError") error.status = 400;
+    next(error);
+  }
 });
 
 router.get("/employees", async (_req, res, next) => {
@@ -62,6 +111,30 @@ router.post("/employees", authorize("OWNER", "ADMIN"), async (req, res, next) =>
   }
 });
 
+router.put("/employees/:id", authorize("OWNER", "ADMIN"), async (req, res, next) => {
+  try {
+    const body = z.object({
+      name: z.string().trim().min(1),
+      commission_method: z.enum(["PERCENTAGE", "FIXED"]),
+      commission_rate: z.number().nonnegative(),
+      status: z.enum(["ACTIVE", "INACTIVE"])
+    }).parse(req.body);
+    const result = await run(
+      `UPDATE employees
+       SET name=?,commission_method=?,commission_rate=?,status=?,updated_at=CURRENT_TIMESTAMP
+       WHERE id=?`,
+      [body.name, body.commission_method, body.commission_rate, body.status, req.params.id]
+    );
+    if (!result.changes) {
+      return res.status(404).json({ success: false, message: "Karyawan tidak ditemukan", data: null });
+    }
+    res.json({ success: true, message: "Pengaturan karyawan diperbarui", data: { id: Number(req.params.id) } });
+  } catch (error) {
+    if (error.name === "ZodError") error.status = 400;
+    next(error);
+  }
+});
+
 router.post("/commissions/calculate", authorize("OWNER", "ADMIN"), async (req, res, next) => {
   try {
     const body = z.object({
@@ -71,6 +144,9 @@ router.post("/commissions/calculate", authorize("OWNER", "ADMIN"), async (req, r
       end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       order_id: z.number().int().positive().optional()
     }).parse(req.body);
+    if (body.start_date > body.end_date) {
+      throw Object.assign(new Error("Tanggal mulai harus sebelum atau sama dengan tanggal akhir"), { status: 400 });
+    }
     const result = await transaction(async () => {
       const employee = await get("SELECT * FROM employees WHERE id=? AND status='ACTIVE'", [body.employee_id]);
       if (!employee) throw Object.assign(new Error("Karyawan tidak ditemukan"), { status: 404 });
