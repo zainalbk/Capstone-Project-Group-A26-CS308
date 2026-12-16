@@ -2,21 +2,206 @@ const express = require("express");
 const { z } = require("zod");
 const { all, get, run, transaction } = require("../db");
 const { authenticate, authorize } = require("../middleware/auth");
+const { createRateLimiter } = require("../middleware/rateLimit");
+const multer = require("multer");
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 
 const router = express.Router();
-router.use(authenticate);
+const publicOrderRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 1000 : 30,
+  message: "Terlalu banyak pesanan dari jaringan ini. Coba lagi nanti."
+});
+const paymentProofDirectory = path.resolve(process.env.PAYMENT_PROOF_DIRECTORY || "./data/payment-proofs");
+const deliveryMethods = [
+  "Kurir Instant (Dipesan oleh customer)",
+  "Sameday Ahsan Express (Dipesan oleh kami, lebih murah, estimasi sampai 15.00 - 17.00)",
+  "Self-pickup - Komplek Cipta Graha Bandung",
+  "Paxel (Pulau Jawa)"
+];
+const proofMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const paymentProofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter(_req, file, callback) {
+    if (!proofMimeTypes.has(file.mimetype)) {
+      return callback(Object.assign(new Error("Bukti pembayaran harus berupa JPG, PNG, WebP, atau PDF."), { status: 400 }));
+    }
+    callback(null, true);
+  }
+});
+
+function receivePaymentProof(req, res, next) {
+  paymentProofUpload.single("payment_proof")(req, res, (error) => {
+    if (!error) return next();
+    if (error.code === "LIMIT_FILE_SIZE") error.status = 413;
+    else if (!error.status) error.status = 400;
+    next(error);
+  });
+}
+
+async function savePaymentProof(file) {
+  if (!file) throw Object.assign(new Error("Bukti pembayaran wajib diunggah."), { status: 400 });
+  const buffer = file.buffer;
+  let extension;
+  if (file.mimetype === "image/jpeg" && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    extension = "jpg";
+  } else if (file.mimetype === "image/png" &&
+      buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    extension = "png";
+  } else if (file.mimetype === "image/webp" &&
+      buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+    extension = "webp";
+  } else if (file.mimetype === "application/pdf" && buffer.toString("ascii", 0, 5) === "%PDF-") {
+    extension = "pdf";
+  } else {
+    throw Object.assign(new Error("Isi file tidak sesuai dengan format bukti pembayaran yang diizinkan."), { status: 400 });
+  }
+
+  await fs.promises.mkdir(paymentProofDirectory, { recursive: true });
+  const filename = `${crypto.randomBytes(24).toString("hex")}.${extension}`;
+  await fs.promises.writeFile(path.join(paymentProofDirectory, filename), buffer, { flag: "wx" });
+  return filename;
+}
+
+async function removePaymentProof(filename) {
+  if (!filename || path.basename(filename) !== filename) return;
+  try {
+    await fs.promises.unlink(path.join(paymentProofDirectory, filename));
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("Could not remove payment proof:", error);
+  }
+}
+
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}, "Tanggal tidak valid.");
 
 const orderSchema = z.object({
-  customer_name: z.string().trim().min(1),
-  order_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  delivery_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  delivery_method: z.string().trim().min(1),
+  customer_name: z.string().trim().min(1).max(120),
+  order_date: calendarDateSchema,
+  delivery_date: calendarDateSchema,
+  delivery_method: z.string().trim().min(1).max(100),
   status: z.enum(["pending", "confirmed", "completed", "cancelled"]).optional(),
-  notes: z.string().optional(),
+  notes: z.string().max(1000).optional(),
   items: z.array(z.object({
-    product_id: z.number().int().positive(),
-    quantity: z.number().int().positive()
-  })).min(1)
+    product_id: z.number().int().positive().safe(),
+    quantity: z.number().int().positive().safe().max(10000)
+  })).min(1).max(30)
+});
+
+const publicOrderSchema = z.object({
+  customer_name: z.string().trim().min(1).max(120),
+  customer_phone: z.string().trim().min(8).max(24).refine((value) => {
+    const digits = value.replace(/\D/g, "");
+    return digits.length >= 8 && digits.length <= 15 && /^\+?[0-9][0-9\s()-]*$/.test(value);
+  }, "Nomor WhatsApp tidak valid."),
+  delivery_address: z.string().trim().max(500).optional().default(""),
+  delivery_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  delivery_method: z.enum(deliveryMethods),
+  notes: z.string().trim().max(1000).optional().default(""),
+  greeting_card: z.enum(["true", "false"]).optional().default("false"),
+  items: z.string().transform((value, context) => {
+    try {
+      return JSON.parse(value);
+    } catch {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Daftar menu tidak valid." });
+      return z.NEVER;
+    }
+  }).pipe(z.array(z.object({
+    product_id: z.coerce.number().int().positive(),
+    quantity: z.coerce.number().int().min(1).max(50)
+  })).min(1).max(30))
+});
+
+router.post("/public", publicOrderRateLimit, receivePaymentProof, async (req, res, next) => {
+  let paymentProofFilename = "";
+  try {
+    const body = publicOrderSchema.parse(req.body);
+    if (!body.delivery_method.startsWith("Self-pickup") && !body.delivery_address) {
+      throw Object.assign(new Error("Alamat pengiriman wajib diisi untuk pesanan kurir."), { status: 400 });
+    }
+    const deliveryDate = new Date(`${body.delivery_date}T00:00:00.000Z`);
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    if (Number.isNaN(deliveryDate.getTime()) || deliveryDate.toISOString().slice(0, 10) !== body.delivery_date ||
+        deliveryDate <= today || ![2, 5].includes(deliveryDate.getUTCDay())) {
+      throw Object.assign(new Error("Pilih tanggal pengiriman mendatang pada hari Selasa atau Jumat."), { status: 400 });
+    }
+    paymentProofFilename = await savePaymentProof(req.file);
+    const orderId = await transaction(async () => {
+      await validateQuota(body.delivery_date, body.items);
+      let totalPrice = 0;
+      const resolvedItems = [];
+      for (const item of body.items) {
+        const product = await get("SELECT * FROM products WHERE id=? AND status='ACTIVE'", [item.product_id]);
+        if (!product) throw Object.assign(new Error("Ada menu yang sudah tidak tersedia. Muat ulang halaman dan coba lagi."), { status: 400 });
+        const subtotal = Number(product.selling_price) * item.quantity;
+        if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(totalPrice + subtotal)) {
+          throw Object.assign(new Error("Total pesanan melebihi batas yang dapat diproses."), { status: 400 });
+        }
+        totalPrice += subtotal;
+        resolvedItems.push({ ...item, unit_price: product.selling_price, subtotal });
+      }
+
+      const requirements = await calculateRequirements(resolvedItems);
+      const inventoryStatus = requirements.some((row) => row.shortage > 0) ? "INSUFFICIENT" : "SUFFICIENT";
+      const notes = [
+        body.notes,
+        body.greeting_card === "true" ? "Tambahan: kartu ucapan" : ""
+      ].filter(Boolean).join("\n") || null;
+      const result = await run(
+        `INSERT INTO orders
+         (customer_name,customer_phone,delivery_address,order_date,delivery_date,delivery_method,status,total_price,notes,payment_proof_filename,inventory_status,inventory_shortages)
+         VALUES (?,?,?,?,?,?,'pending',?,?,?,?,?)`,
+        [body.customer_name, body.customer_phone, body.delivery_address || null, today.toISOString().slice(0, 10), body.delivery_date,
+          body.delivery_method, totalPrice, notes, paymentProofFilename, inventoryStatus,
+          requirements.some((row) => row.shortage > 0) ? JSON.stringify(requirements) : null]
+      );
+      for (const item of resolvedItems) {
+        await run(
+          "INSERT INTO order_items (order_id,product_id,quantity,unit_price,subtotal) VALUES (?,?,?,?,?)",
+          [result.id, item.product_id, item.quantity, item.unit_price, item.subtotal]
+        );
+      }
+      return result.id;
+    });
+
+    res.status(201).json({
+      success: true,
+      message: "Pesanan berhasil dikirim. Kami akan menghubungi Anda melalui WhatsApp.",
+      data: { order_id: orderId }
+    });
+  } catch (error) {
+    if (error.name === "ZodError") {
+      error.status = 400;
+      error.message = error.issues.map((issue) => issue.message).join(" ");
+    }
+    if (paymentProofFilename) await removePaymentProof(paymentProofFilename);
+    next(error);
+  }
+});
+
+router.use(authenticate);
+
+router.get("/:id/payment-proof", async (req, res, next) => {
+  try {
+    const order = await get("SELECT payment_proof_filename FROM orders WHERE id=?", [req.params.id]);
+    if (!order) return res.status(404).json({ success: false, message: "Pesanan tidak ditemukan", data: null });
+    if (!order.payment_proof_filename || path.basename(order.payment_proof_filename) !== order.payment_proof_filename) {
+      return res.status(404).json({ success: false, message: "Bukti pembayaran tidak tersedia", data: null });
+    }
+    const filePath = path.join(paymentProofDirectory, order.payment_proof_filename);
+    const extension = path.extname(order.payment_proof_filename).toLowerCase();
+    const contentType = { ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".pdf": "application/pdf" }[extension];
+    res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+    res.type(contentType).sendFile(filePath, (error) => {
+      if (error && !res.headersSent) next(error);
+    });
+  } catch (error) { next(error); }
 });
 
 async function calculateRequirements(items) {
@@ -156,6 +341,9 @@ router.post("/", authorize("OWNER", "ADMIN"), async (req, res, next) => {
         const product = await get("SELECT * FROM products WHERE id=? AND status='ACTIVE'", [item.product_id]);
         if (!product) throw Object.assign(new Error(`Produk ${item.product_id} tidak ditemukan`), { status: 404 });
         const subtotal = product.selling_price * item.quantity;
+        if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(totalPrice + subtotal)) {
+          throw Object.assign(new Error("Total pesanan melebihi batas yang dapat diproses."), { status: 400 });
+        }
         totalPrice += subtotal;
         resolvedItems.push({ ...item, unit_price: product.selling_price, subtotal });
       }
@@ -210,8 +398,12 @@ router.put("/:id", authorize("OWNER", "ADMIN"), async (req, res, next) => {
       for (const item of body.items) {
         const product = await get("SELECT * FROM products WHERE id=? AND status='ACTIVE'", [item.product_id]);
         if (!product) throw Object.assign(new Error(`Produk ${item.product_id} tidak ditemukan`), { status: 404 });
-        resolvedItems.push({ ...item, unit_price: product.selling_price, subtotal: product.selling_price * item.quantity });
-        totalPrice += product.selling_price * item.quantity;
+        const subtotal = product.selling_price * item.quantity;
+        if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(totalPrice + subtotal)) {
+          throw Object.assign(new Error("Total pesanan melebihi batas yang dapat diproses."), { status: 400 });
+        }
+        resolvedItems.push({ ...item, unit_price: product.selling_price, subtotal });
+        totalPrice += subtotal;
       }
       const requirements = await calculateRequirements(resolvedItems);
       const inventoryStatus = requirements.some((row) => row.shortage > 0) ? "INSUFFICIENT" : "SUFFICIENT";

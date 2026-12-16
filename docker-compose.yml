@@ -2,12 +2,17 @@ services:
   api:
     build: .
     ports:
-      - "${PORT:-3000}:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     environment:
       PORT: 3000
+      HOST: 0.0.0.0
       DATABASE_PATH: /app/data/tewiwi.db
-      JWT_SECRET: ${JWT_SECRET:-change-this-in-production}
-      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      JWT_SECRET: "${JWT_SECRET:?Set a strong random JWT_SECRET in .env}"
+      OWNER_EMAIL: "${OWNER_EMAIL:?Set OWNER_EMAIL in .env}"
+      OWNER_PASSWORD: "${OWNER_PASSWORD:?Set a unique OWNER_PASSWORD of at least 16 characters in .env}"
+      OWNER_NAME: ${OWNER_NAME:-Owner}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
       ML_API_URL: ${ML_API_URL:-}
       ML_API_KEY: ${ML_API_KEY:-}
       GENAI_API_URL: ${GENAI_API_URL:-}
@@ -15,6 +20,8 @@ services:
       AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-5000}
     volumes:
       - tewiwi-data:/app/data
+      - tewiwi-uploads:/app/public/uploads
 
 volumes:
   tewiwi-data:
+  tewiwi-uploads:

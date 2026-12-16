@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f1e7">
+    <meta name="description" content="Pesan roti sourdough artisan Tewiwi Bakehouse. Pilih menu, jadwal pengiriman, lalu unggah bukti pembayaran.">
+    <title>Formulir Pemesanan — Tewiwi Bakehouse</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="order-page">
+    <main class="order-shell">
+      <header class="order-header">
+        <a class="order-logo" href="/" aria-label="Kembali ke toko Tewiwi Bakehouse">
+          <img src="/images/tewiwi-icon.jpeg" alt="Logo Tewiwi Bakehouse">
+        </a>
+        <a class="order-back-link" href="/">← Kembali ke toko</a>
+      </header>
+
+      <section class="order-intro">
+        <p class="store-eyebrow">TEWIWI BAKEHOUSE · BANDUNG</p>
+        <h1>Pesan roti favoritmu<span>💙</span></h1>
+        <p>Roti sourdough kami dibuat dari 100% ragi alami dan difermentasi perlahan. Teksturnya lebih kenyal, dengan rasa lembut tanpa asam.</p>
+        <div class="order-notice">
+          <p>⚠️ Soft sourdough tahan kurang dari 24 jam di suhu ruang dan 2 hari di kulkas. Country bread tahan 30 hari di freezer.</p>
+          <p>📍 Pick-up: Komplek Cipta Graha, Jl. Cipta Graha Raya Permai No. 40A, Bandung.</p>
+          <p>🛵 Pengiriman rutin setiap Selasa dan Jumat. Untuk hari lain, hubungi WhatsApp maksimal H-2.</p>
+        </div>
+      </section>
+
+      <form id="customer-order-form" class="customer-order-form">
+        <section class="order-section">
+          <div class="order-section-heading"><span>01</span><div><h2>Detail pemesan</h2><p>Masukkan nama dan nomor WhatsApp yang aktif.</p></div></div>
+          <div class="customer-fields">
+            <label>Nama lengkap <span>*</span><input name="customer_name" autocomplete="name" maxlength="120" placeholder="Nama yang menerima pesanan" required></label>
+            <label>Nomor WhatsApp <span>*</span><input name="customer_phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="24" placeholder="Contoh: 081234567890" required></label>
+          </div>
+        </section>
+
+        <section class="order-section">
+          <div class="order-section-heading"><span>02</span><div><h2>Pilih menu</h2><p>Pilih produk dan atur jumlah yang ingin dipesan.</p></div></div>
+          <div id="order-menu-list" class="order-menu-list" aria-live="polite"><p class="menu-loading">Memuat menu...</p></div>
+        </section>
+
+        <section class="order-section">
+          <div class="order-section-heading"><span>03</span><div><h2>Pengiriman</h2><p>Pengiriman Selasa/Jumat atau ambil langsung di bakehouse.</p></div></div>
+          <div class="customer-fields delivery-fields">
+            <label>Tanggal pengiriman <span>*</span><select name="delivery_date" id="delivery-date" required><option value="">Pilih tanggal Selasa atau Jumat</option></select></label>
+            <label>Metode pengiriman <span>*</span><select name="delivery_method" id="delivery-method" required>
+              <option value="">Pilih metode pengiriman</option>
+              <option value="Kurir Instant (Dipesan oleh customer)">Kurir instan · dipesan oleh customer</option>
+              <option value="Sameday Ahsan Express (Dipesan oleh kami, lebih murah, estimasi sampai 15.00 - 17.00)">Sameday Ahsan Express · lebih hemat, tiba 15.00–17.00</option>
+              <option value="Self-pickup - Komplek Cipta Graha Bandung">Ambil sendiri · Komplek Cipta Graha Bandung</option>
+              <option value="Paxel (Pulau Jawa)">Paxel · Pulau Jawa</option>
+            </select></label>
+            <label id="delivery-address-field" class="full hidden">Alamat pengiriman <span>*</span><textarea name="delivery_address" rows="2" maxlength="500" placeholder="Nama jalan, nomor, kecamatan, kota, dan patokan"></textarea></label>
+          </div>
+          <label class="greeting-card-option"><input name="greeting_card" type="checkbox" value="true"><span><strong>Tambahkan kartu ucapan</strong><small>Selipkan pesan manis untuk orang tersayang. Tanpa biaya tambahan.</small></span></label>
+          <label class="order-notes-field">Catatan <small>(opsional)</small><textarea name="notes" rows="3" maxlength="1000" placeholder="Catatan pesanan atau pesan untuk kartu ucapan"></textarea></label>
+        </section>
+
+        <section class="order-section">
+          <div class="order-section-heading"><span>04</span><div><h2>Pembayaran</h2><p>Transfer sesuai total pesanan, lalu unggah bukti pembayaran.</p></div></div>
+          <div class="payment-instructions"><span class="payment-card-icon">▣</span><div><small>TRANSFER BANK MANDIRI</small><strong>1320025937625</strong><span>a.n. Hanifa Ajeng Supartiwi</span></div></div>
+          <label class="payment-proof-field" for="payment-proof"><span class="upload-icon">↑</span><strong>Unggah bukti pembayaran <span>*</span></strong><small>Format JPG, PNG, WebP, atau PDF · ukuran maksimal 10 MB</small><input id="payment-proof" name="payment_proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><span id="payment-proof-name" class="payment-proof-name">Pilih file bukti pembayaran</span></label>
+        </section>
+
+        <aside class="order-total-panel">
+          <div><span>Total pembelian</span><small id="selected-item-count">Belum ada menu dipilih</small></div>
+          <strong id="order-total">Rp 0</strong>
+        </aside>
+        <p id="order-form-error" class="order-form-error" role="alert"></p>
+        <button id="submit-order" class="order-submit-button" type="submit">Kirim pesanan <span>→</span></button>
+        <p class="order-submit-note">Dengan mengirim pesanan, kami akan menghubungi Anda melalui WhatsApp untuk konfirmasi.</p>
+      </form>
+
+      <section id="order-success" class="order-success hidden" aria-live="polite">
+        <span class="success-check">✓</span>
+        <p class="store-eyebrow">PESANAN TERKIRIM</p>
+        <h2>Terima kasih sudah memesan!</h2>
+        <p id="order-success-message"></p>
+        <a class="store-button" href="https://api.whatsapp.com/send/?phone=628131451393&amp;text&amp;type=phone_number&amp;app_absent=0" target="_blank" rel="noopener noreferrer">Hubungi kami di WhatsApp <span>↗</span></a>
+        <a class="order-back-link" href="/">Kembali ke toko</a>
+      </section>
+
+      <footer class="order-footer"><span>Artisan sourdough bakery · Bandung</span><a href="https://api.whatsapp.com/send/?phone=628131451393&amp;text&amp;type=phone_number&amp;app_absent=0" target="_blank" rel="noopener noreferrer">WhatsApp Tewiwi ↗</a></footer>
+    </main>
+    <script src="/order.js" defer></script>
+  </body>
+</html>

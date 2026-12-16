@@ -1,17 +1,31 @@
 const jwt = require("jsonwebtoken");
+const { get } = require("../db");
 
-function authenticate(req, res, next) {
+async function authenticate(req, res, next) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith("Bearer ")) {
     return res.status(401).json({ success: false, message: "Token autentikasi diperlukan", data: null });
   }
 
+  let claims;
   try {
-    req.user = jwt.verify(header.slice(7), process.env.JWT_SECRET || "development-only-secret");
-    next();
+    claims = jwt.verify(header.slice(7), process.env.JWT_SECRET, {
+      algorithms: ["HS256"],
+      issuer: "tewiwi-bakehouse",
+      audience: "tewiwi-web"
+    });
   } catch (_error) {
-    res.status(401).json({ success: false, message: "Token tidak valid atau telah kedaluwarsa", data: null });
+    return res.status(401).json({ success: false, message: "Token tidak valid atau telah kedaluwarsa", data: null });
   }
+
+  try {
+    const user = await get("SELECT id,name,role,token_version FROM users WHERE id=?", [claims.sub]);
+    if (!user || claims.ver !== user.token_version) {
+      return res.status(401).json({ success: false, message: "Sesi telah dicabut. Silakan masuk kembali.", data: null });
+    }
+    req.user = { sub: user.id, name: user.name, role: user.role };
+    next();
+  } catch (error) { next(error); }
 }
 
 function authorize(...roles) {

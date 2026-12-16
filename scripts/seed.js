@@ -2,6 +2,44 @@ require("dotenv").config();
 const bcrypt = require("bcryptjs");
 const { db, run, get, all, close } = require("../src/db");
 
+const menu = [
+  ["Espresso Fudgy Brownies S", "Brownies", "Brownies fudgy espresso, ukuran 10×5 cm.", 18000],
+  ["Espresso Fudgy Brownies L", "Brownies", "Brownies fudgy espresso, ukuran 10×20 cm.", 62000],
+  ["Blueberry Cheese Crumble", "Roti", "Roti sourdough dengan blueberry dan cheese crumble.", 23000],
+  ["Korean Garlic Creamcheese", "Roti", "Roti sourdough garlic Korea dengan creamcheese.", 20000],
+  ["Cranberry Walnut Creamcheese", "Roti", "Roti sourdough dengan cranberry, walnut, dan creamcheese.", 23000],
+  ["Dusty Choco Hazelnut", "Roti", "Roti sourdough cokelat dengan hazelnut.", 23000],
+  ["Choco Classic (Meses)", "Roti", "Roti sourdough cokelat klasik dengan meses.", 23000],
+  ["Black Matcha", "Roti", "Roti sourdough dengan black matcha.", 25000],
+  ["Paket Alit", "Paket", "11 varian roti kecil dan 1 espresso brownies.", 60000],
+  ["Paket Salt Bread", "Salt Bread", "3 pcs: OG, Sei Sapi, dan Garlic Cheese.", 36000],
+  ["Japanesse Hotdog Salt Bread", "Salt Bread", "Salt bread dengan isian hotdog.", 32000],
+  ["Sosis Abon", "Roti", "Roti dengan sosis dan abon.", 25000],
+  ["Sea Salt Thin Cookies", "Cookies", "Thin cookies rasa sea salt, isi 4 pcs.", 30000],
+  ["Country Bread", "Sourdough", "Country bread sourdough klasik.", 38000],
+  ["Country Bread Blueberry Cheese", "Sourdough", "Country bread dengan blueberry dan cheese.", 55000]
+];
+
+async function upgradeLegacyDemoMenu() {
+  const products = await all("SELECT name FROM products ORDER BY name");
+  const legacyNames = ["Paket Alit", "Rustic", "Sokupan"].sort();
+  if (products.map((product) => product.name).sort().join("|") !== legacyNames.join("|")) return false;
+
+  const nonSyntheticOrders = await get(
+    "SELECT COUNT(*) AS count FROM orders WHERE notes IS NULL OR notes<>'Transaksi sintetis untuk demo prediksi'"
+  );
+  if (Number(nonSyntheticOrders.count) > 0) return false;
+
+  await run("UPDATE products SET status='INACTIVE',updated_at=CURRENT_TIMESTAMP");
+  for (const [name, category, description, price] of menu) {
+    await run(
+      "INSERT INTO products (name,category,description,selling_price,quota_limit,status) VALUES (?,?,?,?,?,?)",
+      [name, category, description, price, 20, "ACTIVE"]
+    );
+  }
+  return true;
+}
+
 async function seedSyntheticHistory() {
   const existingOrders = await get("SELECT COUNT(*) AS count FROM orders");
   if (Number(existingOrders.count)) return;
@@ -63,7 +101,9 @@ async function seedSyntheticHistory() {
 async function seed() {
   const existingOwner = await get("SELECT id FROM users WHERE role='OWNER' LIMIT 1");
   if (existingOwner) {
+    const menuUpgraded = await upgradeLegacyDemoMenu();
     await seedSyntheticHistory();
+    if (menuUpgraded) console.log("Legacy demo catalog upgraded to the current Tewiwi menu.");
     console.log("Seed skipped: owner already exists; synthetic history is only created for an empty order table.");
     return;
   }
@@ -85,12 +125,12 @@ async function seed() {
   await run("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)",
     ["Admin Tewiwi", "admin@tewiwi.test", passwordHash, "ADMIN"]);
 
-  await run("INSERT INTO products (name,category,selling_price,quota_limit,status) VALUES (?,?,?,?,?)",
-    ["Paket Alit", "Roti", 150000, 20, "ACTIVE"]);
-  await run("INSERT INTO products (name,category,selling_price,quota_limit,status) VALUES (?,?,?,?,?)",
-    ["Rustic", "Roti", 45000, 2, "ACTIVE"]);
-  await run("INSERT INTO products (name,category,selling_price,quota_limit,status) VALUES (?,?,?,?,?)",
-    ["Sokupan", "Brownies", 60000, 3, "ACTIVE"]);
+  for (const [name, category, description, price] of menu) {
+    await run(
+      "INSERT INTO products (name,category,description,selling_price,quota_limit,status) VALUES (?,?,?,?,?,?)",
+      [name, category, description, price, 20, "ACTIVE"]
+    );
+  }
 
   const flour = await run("INSERT INTO ingredients (name,unit,stock,minimum_stock,status) VALUES (?,?,?,?,?)",
     ["Tepung", "gram", 3000, 500, "ACTIVE"]);
@@ -101,10 +141,12 @@ async function seed() {
   await run("INSERT INTO stock_movements (ingredient_id,type,quantity,reason) VALUES (?,?,?,?)",
     [butter.id, "IN", 1000, "Saldo awal"]);
 
+  const countryBread = await get("SELECT id FROM products WHERE name='Country Bread'");
+  const brownie = await get("SELECT id FROM products WHERE name='Espresso Fudgy Brownies L'");
   await run("INSERT INTO recipes (product_id,ingredient_id,batch_quantity,ingredient_quantity,unit) VALUES (?,?,?,?,?)",
-    [1, flour.id, 14, 500, "gram"]);
+    [countryBread.id, flour.id, 14, 500, "gram"]);
   await run("INSERT INTO recipes (product_id,ingredient_id,batch_quantity,ingredient_quantity,unit) VALUES (?,?,?,?,?)",
-    [3, butter.id, 14, 300, "gram"]);
+    [brownie.id, butter.id, 14, 300, "gram"]);
 
   await run("INSERT INTO employees (name,commission_method,commission_rate,status) VALUES (?,?,?,?)",
     ["Budi", "PERCENTAGE", 5, "ACTIVE"]);

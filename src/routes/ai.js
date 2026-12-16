@@ -154,7 +154,7 @@ router.post("/predictions", async (req, res, next) => {
 
 router.post("/insights", async (req, res, next) => {
   try {
-    const body = z.object({ period: z.string().optional(), context: z.record(z.any()).optional() }).parse(req.body);
+    const body = z.object({ period: z.string().max(100).optional(), context: z.record(z.string(), z.any()).optional() }).parse(req.body);
     const lowStock = await all(
       "SELECT name,stock,minimum_stock,unit FROM ingredients WHERE status='ACTIVE' AND stock<=minimum_stock"
     );

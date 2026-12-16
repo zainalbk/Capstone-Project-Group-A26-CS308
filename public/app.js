@@ -9,6 +9,7 @@ const state = {
   employees: [],
   commissions: [],
   financeSettings: { net_revenue_percentage: 100 },
+  heroImageUrl: "",
   editingOrderId: null,
   editingProductId: null,
   revenue: { summary: { total: 0, transaction_count: 0 }, transactions: [], by_product: [] }
@@ -27,15 +28,19 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 }[char]));
 let toastTimer;
+let productPreviewObjectUrl = null;
+let heroPreviewObjectUrl = null;
+let paymentProofObjectUrl = null;
 
 async function api(url, options = {}) {
-  const headers = { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers };
+  const isFormData = options.body instanceof FormData;
+  const headers = { ...(options.body && !isFormData ? { "Content-Type": "application/json" } : {}), ...options.headers };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
   const response = await fetch(url, { ...options, headers });
   let result;
   try { result = await response.json(); } catch { result = null; }
   if (response.status === 401 && state.token) {
-    logout();
+    logout(false);
     throw new Error(result?.message || "Sesi berakhir. Silakan masuk kembali.");
   }
   if (!response.ok || result?.success === false) {
@@ -53,22 +58,67 @@ function showToast(message, isError = false) {
   toastTimer = setTimeout(() => toast.classList.remove("show"), 3300);
 }
 
+function closePaymentProof() {
+  $("#payment-proof-modal").classList.add("hidden");
+  $("#payment-proof-content").replaceChildren();
+  if (paymentProofObjectUrl) URL.revokeObjectURL(paymentProofObjectUrl);
+  paymentProofObjectUrl = null;
+}
+
+async function showPaymentProof(orderId) {
+  const response = await fetch(`/orders/${orderId}/payment-proof`, {
+    headers: state.token ? { Authorization: `Bearer ${state.token}` } : {}
+  });
+  if (!response.ok) {
+    let message = `Bukti pembayaran tidak dapat dimuat (${response.status}).`;
+    try { message = (await response.json()).message || message; } catch {}
+    throw new Error(message);
+  }
+  const file = await response.blob();
+  closePaymentProof();
+  paymentProofObjectUrl = URL.createObjectURL(file);
+  const content = $("#payment-proof-content");
+  const preview = document.createElement(file.type === "application/pdf" ? "iframe" : "img");
+  preview.src = paymentProofObjectUrl;
+  preview.title = "Bukti pembayaran pelanggan";
+  if (preview instanceof HTMLImageElement) preview.alt = "Bukti pembayaran pelanggan";
+  content.append(preview);
+  $("#payment-proof-modal").classList.remove("hidden");
+}
+
 function showLogin(message = "") {
+  $("#storefront").classList.add("hidden");
   $("#login-screen").classList.remove("hidden");
   $("#app-shell").classList.add("hidden");
   $("#login-error").textContent = message;
 }
 
-function logout() {
+function showStorefront() {
+  $("#storefront").classList.remove("hidden");
+  $("#login-screen").classList.add("hidden");
+  $("#app-shell").classList.add("hidden");
+  window.scrollTo(0, 0);
+  loadStoreMenu();
+}
+
+async function logout(revoke = true) {
+  const token = state.token;
   localStorage.removeItem("tewiwi_token");
   localStorage.removeItem("tewiwi_user");
   state.token = null;
   state.user = null;
   showLogin();
+  if (!revoke || !token) return;
+  try {
+    const response = await fetch("/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error(`Sesi di server tidak dapat dicabut (${response.status}).`);
+  } catch (error) {
+    showToast(error.message, true);
+  }
 }
 
 async function loadData() {
-  const [products, orders, ingredients, recipes, revenue, employees, commissions, financeSettings] = await Promise.all([
+  const [products, orders, ingredients, recipes, revenue, employees, commissions, financeSettings, storefront] = await Promise.all([
     api("/products"),
     api("/orders"),
     api("/inventory/ingredients"),
@@ -76,7 +126,8 @@ async function loadData() {
     api("/finance/revenue"),
     api("/finance/employees"),
     api("/finance/commissions"),
-    api("/finance/settings")
+    api("/finance/settings"),
+    api("/storefront/public")
   ]);
   state.products = products || [];
   state.orders = orders || [];
@@ -86,6 +137,8 @@ async function loadData() {
   state.employees = employees || [];
   state.commissions = commissions || [];
   state.financeSettings = financeSettings || { net_revenue_percentage: 100 };
+  state.heroImageUrl = storefront?.hero_image_url || "";
+  applyHeroImage(state.heroImageUrl);
 }
 
 function statusPill(status) {
@@ -96,23 +149,78 @@ function statusPill(status) {
   return `<span class="status status-${escapeHtml(status)}">${escapeHtml(labels[status] || status)}</span>`;
 }
 
+function storeMenuCard(product) {
+  const art = product.image_url
+    ? `<div class="product-art"><img class="store-product-image" src="${escapeHtml(product.image_url)}" alt="${escapeHtml(product.name)}" loading="lazy"></div>`
+    : '<div class="product-art"><span class="product-image-empty">gambar kosong</span></div>';
+  const description = product.description
+    ? `<p class="product-detail">${escapeHtml(product.description)}</p>`
+    : "";
+  return `<article class="store-product">${art}<div class="product-info"><h3>${escapeHtml(product.name)}</h3>${description}<p class="product-price">${currency(product.selling_price)}</p></div></article>`;
+}
+
+async function loadStoreMenu() {
+  const container = $("#store-menu-products");
+  if (!container) return;
+  try {
+    const [products, storefront] = await Promise.all([
+      api("/products/public"),
+      api("/storefront/public")
+    ]);
+    state.heroImageUrl = storefront?.hero_image_url || "";
+    applyHeroImage(state.heroImageUrl);
+    container.innerHTML = products.length
+      ? products.map(storeMenuCard).join("")
+      : '<p class="menu-empty">Belum ada menu aktif. Silakan hubungi kami untuk informasi produk.</p>';
+  } catch (error) {
+    applyHeroImage("");
+    container.innerHTML = '<p class="menu-empty">Menu tidak dapat dimuat. Silakan muat ulang halaman.</p>';
+    showToast(error.message, true);
+  }
+}
+
+function applyHeroImage(imageUrl) {
+  const hero = $(".hero-art");
+  const image = $("#store-hero-image");
+  const emptyState = $("#hero-empty-state");
+  if (!hero || !image || !emptyState) return;
+  image.onerror = () => {
+    image.classList.add("hidden");
+    emptyState.classList.remove("hidden");
+    hero.classList.remove("has-image");
+    showToast("Foto utama tidak dapat dimuat.", true);
+  };
+  if (!imageUrl) {
+    image.removeAttribute("src");
+    image.classList.add("hidden");
+    emptyState.classList.remove("hidden");
+    hero.classList.remove("has-image");
+    return;
+  }
+  image.src = imageUrl;
+  image.classList.remove("hidden");
+  emptyState.classList.add("hidden");
+  hero.classList.add("has-image");
+}
+
 function orderRows(orders, limit = 0) {
   const compact = limit > 0;
   const rows = limit ? orders.slice(0, limit) : orders;
-  if (!rows.length) return `<tr><td class="empty-row" colspan="${compact ? 4 : 6}">Belum ada pesanan. Buat pesanan pertama untuk memulai.</td></tr>`;
+  if (!rows.length) return `<tr><td class="empty-row" colspan="${compact ? 4 : 7}">Belum ada pesanan. Buat pesanan pertama untuk memulai.</td></tr>`;
   return rows.map((order) => {
     const itemText = (order.items || []).map((item) => `${escapeHtml(item.product_name)} × ${item.quantity}`).join(", ");
+    const contact = [order.customer_phone, order.delivery_address].filter(Boolean).map(escapeHtml).join("<br>");
     const actions = order.status === "pending"
       ? `<button class="row-action" data-edit-order="${order.id}">Ubah</button> <button class="row-action" data-status="confirmed" data-id="${order.id}">Konfirmasi</button> <button class="row-action danger" data-status="cancelled" data-id="${order.id}">Batal</button>`
       : order.status === "confirmed"
         ? `<button class="row-action" data-edit-order="${order.id}">Ubah</button> <button class="row-action" data-status="completed" data-id="${order.id}">Selesaikan</button> <button class="row-action danger" data-status="cancelled" data-id="${order.id}">Batal</button>`
         : "—";
     return `<tr>
-      <td><strong>#${order.id} · ${escapeHtml(order.customer_name)}</strong><br><span class="muted">${itemText}</span></td>
+      <td><strong>#${order.id} · ${escapeHtml(order.customer_name)}</strong>${contact ? `<br><span class="muted">${contact}</span>` : ""}<br><span class="muted">${itemText}</span></td>
       <td>${dateLabel(order.delivery_date)}</td>
       <td>${currency(order.total_price)}</td>
       <td>${statusPill(order.status)}</td>
-      ${compact ? "" : `<td>${order.inventory_status === "INSUFFICIENT" ? '<span class="status status-pending">Stok kurang</span>' : '<span class="muted">—</span>'}</td><td>${actions}</td>`}
+      ${compact ? "" : `<td>${order.inventory_status === "INSUFFICIENT" ? '<span class="status status-pending">Stok kurang</span>' : '<span class="muted">—</span>'}</td><td>${order.payment_proof_filename ? `<button class="row-action" data-payment-proof="${order.id}">Lihat bukti</button>` : '<span class="muted">—</span>'}</td><td>${actions}</td>`}
     </tr>`;
   }).join("");
 }
@@ -220,7 +328,7 @@ function renderOrders() {
           <input id="order-date-filter" type="date" aria-label="Filter tanggal pengiriman">
           <button id="clear-order-filter" class="button-outline" type="button">Reset</button>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Pelanggan / item</th><th>Pengiriman</th><th>Total</th><th>Status</th><th>Stok</th><th>Aksi</th></tr></thead><tbody id="orders-table">${orderRows(state.orders)}</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Pelanggan / item</th><th>Pengiriman</th><th>Total</th><th>Status</th><th>Stok</th><th>Bukti bayar</th><th>Aksi</th></tr></thead><tbody id="orders-table">${orderRows(state.orders)}</tbody></table></div>
       </section>
       <section class="panel form-panel">
         <h2>Catat pesanan</h2><p>Kuota dan kebutuhan bahan diperiksa otomatis.</p>
@@ -242,21 +350,38 @@ function renderOrders() {
 
 function renderProducts() {
   const rows = state.products.length ? state.products.map((product) => `<tr>
-    <td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td>
+    <td>${product.image_url ? `<img class="menu-thumb" src="${escapeHtml(product.image_url)}" alt="">` : '<span class="menu-thumb-placeholder">gambar kosong</span>'}</td>
+    <td><strong>${escapeHtml(product.name)}</strong><br><span class="muted">${escapeHtml(product.description || "Belum ada deskripsi")}</span></td>
     <td>${currency(product.selling_price)}</td><td>${product.quota_limit} slot / pcs</td><td>${statusPill(product.status)}</td>
-    <td>${product.status === "ACTIVE" ? `<button class="row-action" data-edit-product="${product.id}">Ubah</button>${state.user?.role === "OWNER" ? ` <button class="row-action danger" data-deactivate-product="${product.id}">Nonaktifkan</button>` : ""}` : "—"}</td></tr>`).join("") : `<tr><td class="empty-row" colspan="6">Belum ada produk terdaftar.</td></tr>`;
-  return `${pageHeading("KATALOG", "Produk", "Atur produk, harga jual, dan kuota pengiriman.")}
+    <td>${product.status === "ACTIVE" ? `<button class="row-action" data-edit-product="${product.id}">Ubah</button>${state.user?.role === "OWNER" ? ` <button class="row-action danger" data-deactivate-product="${product.id}">Nonaktifkan</button>` : ""}` : "—"}</td></tr>`).join("") : `<tr><td class="empty-row" colspan="6">Belum ada menu terdaftar.</td></tr>`;
+  return `${pageHeading("KATALOG", "Menu", "Kelola nama, harga, foto, deskripsi, dan kuota produk.")}
+    <section class="panel form-panel storefront-image-panel"><h2>Foto utama beranda</h2><p>Ganti gambar besar di bagian atas etalase. Jika belum diunggah, etalase menampilkan “gambar kosong”.</p>
+      <form id="hero-image-form" class="form-grid">
+        <div id="hero-image-preview" class="product-image-preview full">${state.heroImageUrl ? `<img src="${escapeHtml(state.heroImageUrl)}" alt="Pratinjau foto utama">` : '<span>Belum ada foto utama</span>'}</div>
+        <div class="full product-image-field">
+          <label for="hero-image">Foto utama <span class="muted">(JPG, PNG, WebP · maks. 2 MB)</span></label>
+          <input id="hero-image" name="image" type="file" accept="image/jpeg,image/png,image/webp">
+        </div>
+        <div class="full form-actions"><button class="button-primary" type="submit">Simpan foto utama</button><button id="remove-hero-image" class="button-outline${state.heroImageUrl ? "" : " hidden"}" type="button">Hapus foto utama</button></div>
+      </form>
+    </section>
     <div class="split-layout">
-      <section class="panel"><div class="panel-header"><div><h2>Semua produk</h2><p>Kuota berlaku untuk setiap tanggal pengiriman.</p></div></div>
-        <div class="table-wrap"><table><thead><tr><th>Nama produk</th><th>Kategori</th><th>Harga</th><th>Kuota</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <section class="panel"><div class="panel-header"><div><h2>Semua menu</h2><p>Perubahan menu aktif langsung tampil di etalase publik.</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Nama &amp; deskripsi</th><th>Harga</th><th>Kuota</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table></div>
       </section>
-      <section class="panel form-panel"><h2 id="product-form-title">Tambah produk</h2><p>Atur harga jual dan kuota tiap tanggal pengiriman.</p>
+      <section class="panel form-panel"><h2 id="product-form-title">Tambah menu</h2><p>Isi informasi produk yang akan ditampilkan di etalase.</p>
         <form id="product-form" class="form-grid">
           <label class="full">Nama produk<input name="name" required placeholder="Nama produk"></label>
           <label class="full">Kategori<input name="category" required placeholder="Roti, Brownies, dll."></label>
+          <label class="full">Deskripsi<textarea name="description" rows="3" maxlength="2000" placeholder="Jelaskan rasa, ukuran, atau isi produk"></textarea></label>
           <label>Harga jual (Rp)<input name="selling_price" type="number" min="0" required></label>
           <label>Batas kuota<input name="quota_limit" type="number" min="0" required></label>
-          <div class="full form-actions"><button id="product-submit" class="button-primary" type="submit">Simpan produk</button><button id="cancel-product-edit" class="button-outline hidden" type="button">Batal ubah</button></div>
+          <div class="full product-image-field">
+            <label for="product-image">Foto produk <span class="muted">(JPG, PNG, WebP · maks. 2 MB)</span></label>
+            <input id="product-image" name="image" type="file" accept="image/jpeg,image/png,image/webp">
+            <div id="product-image-preview" class="product-image-preview hidden"></div>
+          </div>
+          <div class="full form-actions"><button id="product-submit" class="button-primary" type="submit">Simpan menu</button><button id="cancel-product-edit" class="button-outline hidden" type="button">Batal ubah</button></div>
         </form>
       </section>
     </div>`;
@@ -366,7 +491,7 @@ function renderFinance() {
     </div>`;
 }
 
-const pageTitles = { dashboard: "Ringkasan", orders: "Pesanan", products: "Produk", inventory: "Bahan baku", finance: "Keuangan" };
+const pageTitles = { dashboard: "Ringkasan", orders: "Pesanan", products: "Menu", inventory: "Bahan baku", finance: "Keuangan" };
 
 function render() {
   const renderers = { dashboard: renderDashboard, orders: renderOrders, products: renderProducts, inventory: renderInventory, finance: renderFinance };
@@ -425,9 +550,35 @@ function resetProductForm() {
   if (!form) return;
   state.editingProductId = null;
   form.reset();
-  $("#product-form-title").textContent = "Tambah produk";
-  $("#product-submit").textContent = "Simpan produk";
+  showProductImagePreview("");
+  $("#product-form-title").textContent = "Tambah menu";
+  $("#product-submit").textContent = "Simpan menu";
   $("#cancel-product-edit").classList.add("hidden");
+}
+
+function showProductImagePreview(source, isTemporary = false) {
+  if (productPreviewObjectUrl) URL.revokeObjectURL(productPreviewObjectUrl);
+  productPreviewObjectUrl = isTemporary ? source : null;
+  const preview = $("#product-image-preview");
+  if (!source) {
+    preview.innerHTML = "";
+    preview.classList.add("hidden");
+    return;
+  }
+  preview.innerHTML = `<img src="${escapeHtml(source)}" alt="Pratinjau foto produk">`;
+  preview.classList.remove("hidden");
+}
+
+function showHeroImagePreview(source, isTemporary = false) {
+  if (heroPreviewObjectUrl) URL.revokeObjectURL(heroPreviewObjectUrl);
+  heroPreviewObjectUrl = isTemporary ? source : null;
+  const preview = $("#hero-image-preview");
+  if (!preview) return;
+  if (!source) {
+    preview.innerHTML = "<span>Belum ada foto utama</span>";
+    return;
+  }
+  preview.innerHTML = `<img src="${escapeHtml(source)}" alt="Pratinjau foto utama">`;
 }
 
 function editProduct(productId) {
@@ -437,9 +588,11 @@ function editProduct(productId) {
   state.editingProductId = product.id;
   form.elements.namedItem("name").value = product.name;
   form.elements.namedItem("category").value = product.category;
+  form.elements.namedItem("description").value = product.description || "";
   form.elements.namedItem("selling_price").value = product.selling_price;
   form.elements.namedItem("quota_limit").value = product.quota_limit;
-  $("#product-form-title").textContent = "Ubah produk";
+  showProductImagePreview(product.image_url || "");
+  $("#product-form-title").textContent = "Ubah menu";
   $("#product-submit").textContent = "Simpan perubahan";
   $("#cancel-product-edit").classList.remove("hidden");
   form.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -447,6 +600,51 @@ function editProduct(productId) {
 
 function bindPageEvents() {
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => setPage(button.dataset.go)));
+
+  const heroImageForm = $("#hero-image-form");
+  if (heroImageForm) {
+    $("#hero-image").addEventListener("change", (event) => {
+      const file = event.currentTarget.files[0];
+      if (!file) {
+        showHeroImagePreview(state.heroImageUrl);
+        return;
+      }
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+        event.currentTarget.value = "";
+        showHeroImagePreview(state.heroImageUrl);
+        showToast("Pilih foto JPG, PNG, atau WebP dengan ukuran maksimal 2 MB.", true);
+        return;
+      }
+      showHeroImagePreview(URL.createObjectURL(file), true);
+    });
+    heroImageForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const image = new FormData(heroImageForm).get("image");
+      if (!image || image.size === 0) {
+        showToast("Pilih foto utama terlebih dahulu.", true);
+        return;
+      }
+      const payload = new FormData();
+      payload.append("image", image);
+      try {
+        await api("/storefront/hero-image", { method: "PUT", body: payload });
+        if (heroPreviewObjectUrl) URL.revokeObjectURL(heroPreviewObjectUrl);
+        heroPreviewObjectUrl = null;
+        showToast("Foto utama beranda berhasil diperbarui.");
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+    });
+    $("#remove-hero-image").addEventListener("click", async () => {
+      if (!confirm("Hapus foto utama? Beranda akan menampilkan “gambar kosong”.")) return;
+      try {
+        await api("/storefront/hero-image", { method: "DELETE" });
+        if (heroPreviewObjectUrl) URL.revokeObjectURL(heroPreviewObjectUrl);
+        heroPreviewObjectUrl = null;
+        showToast("Foto utama dihapus.");
+        await refresh();
+      } catch (error) { showToast(error.message, true); }
+    });
+  }
 
   const orderForm = $("#order-form");
   if (orderForm) {
@@ -501,6 +699,13 @@ function bindPageEvents() {
       filterOrders();
     });
     $("#orders-table").addEventListener("click", async (event) => {
+      const proofButton = event.target.closest("[data-payment-proof]");
+      if (proofButton) {
+        try {
+          await showPaymentProof(proofButton.dataset.paymentProof);
+        } catch (error) { showToast(error.message, true); }
+        return;
+      }
       const editButton = event.target.closest("[data-edit-order]");
       if (editButton) {
         editOrder(editButton.dataset.editOrder);
@@ -520,18 +725,32 @@ function bindPageEvents() {
 
   const productForm = $("#product-form");
   if (productForm) {
+    $("#product-image").addEventListener("change", (event) => {
+      const file = event.currentTarget.files[0];
+      if (!file) return;
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+        event.currentTarget.value = "";
+        showToast("Pilih foto JPG, PNG, atau WebP dengan ukuran maksimal 2 MB.", true);
+        return;
+      }
+      showProductImagePreview(URL.createObjectURL(file), true);
+    });
     productForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = new FormData(productForm);
+      const payload = new FormData();
+      ["name", "category", "description", "selling_price", "quota_limit"].forEach((name) =>
+        payload.append(name, form.get(name) || "")
+      );
+      const image = form.get("image");
+      if (image && image.size > 0) payload.append("image", image);
       try {
         await api(state.editingProductId ? `/products/${state.editingProductId}` : "/products", {
           method: state.editingProductId ? "PUT" : "POST",
-          body: JSON.stringify({
-            name: form.get("name"), category: form.get("category"),
-            selling_price: Number(form.get("selling_price")), quota_limit: Number(form.get("quota_limit"))
-          })
+          body: payload
         });
-        showToast(state.editingProductId ? "Produk berhasil diperbarui." : "Produk berhasil ditambahkan.");
+        showToast(state.editingProductId ? "Menu berhasil diperbarui." : "Menu berhasil ditambahkan.");
+        showProductImagePreview("");
         state.editingProductId = null;
         await refresh();
       } catch (error) { showToast(error.message, true); }
@@ -763,6 +982,7 @@ function filterOrders() {
 }
 
 async function openDashboard() {
+  $("#storefront").classList.add("hidden");
   $("#login-screen").classList.add("hidden");
   $("#app-shell").classList.remove("hidden");
   $("#user-name").textContent = state.user?.name || "Pengguna";
@@ -805,11 +1025,19 @@ $("#login-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("#show-login-button").addEventListener("click", () => showLogin());
+$("#back-to-store").addEventListener("click", showStorefront);
+
+$("#close-proof-modal").addEventListener("click", closePaymentProof);
+$("#payment-proof-modal").addEventListener("click", (event) => {
+  if (event.target.id === "payment-proof-modal") closePaymentProof();
+});
+
 $$(".nav-link, .brand").forEach((button) => button.addEventListener("click", (event) => {
   event.preventDefault();
   setPage(button.dataset.page);
 }));
-$("#logout-button").addEventListener("click", logout);
+$("#logout-button").addEventListener("click", () => logout());
 
 if (state.token && state.user) openDashboard();
-else showLogin();
+else showStorefront();

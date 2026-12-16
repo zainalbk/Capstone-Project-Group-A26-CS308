@@ -6,7 +6,10 @@ const request = require("supertest");
 const bcrypt = require("bcryptjs");
 
 process.env.DATABASE_PATH = "./test/test.db";
-process.env.JWT_SECRET = "test-secret";
+process.env.JWT_SECRET = "test-secret-with-more-than-thirty-two-characters";
+process.env.NODE_ENV = "test";
+process.env.PAYMENT_PROOF_DIRECTORY = path.resolve("./test/payment-proofs");
+process.env.STOREFRONT_IMAGE_DIRECTORY = path.resolve("./test/storefront-images");
 
 const dbModule = require("../src/db");
 const app = require("../src/app");
@@ -14,11 +17,33 @@ const app = require("../src/app");
 async function resetDatabase() {
   const schema = fs.readFileSync(path.resolve("./src/database/schema.sql"), "utf8");
   dbModule.db.exec(schema);
+  const productColumns = new Set(dbModule.db.prepare("PRAGMA table_info(products)").all().map((column) => column.name));
+  const userColumns = new Set(dbModule.db.prepare("PRAGMA table_info(users)").all().map((column) => column.name));
+  if (!userColumns.has("token_version")) {
+    dbModule.db.exec("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!productColumns.has("description")) {
+    dbModule.db.exec("ALTER TABLE products ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  }
+  if (!productColumns.has("image_url")) {
+    dbModule.db.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+  }
+  const orderColumns = new Set(dbModule.db.prepare("PRAGMA table_info(orders)").all().map((column) => column.name));
+  if (!orderColumns.has("customer_phone")) {
+    dbModule.db.exec("ALTER TABLE orders ADD COLUMN customer_phone TEXT");
+  }
+  if (!orderColumns.has("delivery_address")) {
+    dbModule.db.exec("ALTER TABLE orders ADD COLUMN delivery_address TEXT");
+  }
+  if (!orderColumns.has("payment_proof_filename")) {
+    dbModule.db.exec("ALTER TABLE orders ADD COLUMN payment_proof_filename TEXT");
+  }
   dbModule.db.exec("PRAGMA foreign_keys=OFF");
   for (const table of ["sales_records","commissions","employees","stock_movements","order_items","orders","recipes","ingredients","products","users"]) {
     dbModule.db.exec(`DELETE FROM ${table}`);
   }
   dbModule.db.exec("DELETE FROM business_settings");
+  dbModule.db.exec("DELETE FROM storefront_settings");
   dbModule.db.exec("INSERT INTO business_settings (setting_key,setting_value) VALUES ('net_revenue_percentage',100)");
   dbModule.db.exec("DELETE FROM sqlite_sequence");
   dbModule.db.exec("PRAGMA foreign_keys=ON");
@@ -31,6 +56,8 @@ async function resetDatabase() {
     ["Rustic", "Roti", 45000, 2, "ACTIVE"]);
   const paketAlit = await dbModule.run("INSERT INTO products (name,category,selling_price,quota_limit,status) VALUES (?,?,?,?,?)",
     ["Paket Alit", "Roti", 150000, 100, "ACTIVE"]);
+  await dbModule.run("INSERT INTO products (name,category,selling_price,quota_limit,status) VALUES (?,?,?,?,?)",
+    ["Sokupan", "Roti", 60000, 3, "ACTIVE"]);
   await dbModule.run("INSERT INTO ingredients (name,unit,stock,minimum_stock,status) VALUES (?,?,?,?,?)",
     ["Tepung", "gram", 3000, 500, "ACTIVE"]);
   const flour = await dbModule.get("SELECT id FROM ingredients WHERE name='Tepung'");
@@ -51,8 +78,23 @@ test("health and authentication protect the API", async () => {
   await resetDatabase();
   const root = await request(app).get("/");
   assert.equal(root.status, 200);
+  assert.equal(root.headers["x-content-type-options"], "nosniff");
+  assert.equal(root.headers["x-frame-options"], "DENY");
+  assert.equal(root.headers["x-powered-by"], undefined);
   assert.match(root.headers["content-type"], /text\/html/);
-  assert.match(root.text, /TEWIWI BAKEHOUSE/);
+  assert.match(root.text, /\/images\/tewiwi-icon\.jpeg/);
+  assert.match(root.text, /href="\/pesan\.html"/);
+  assert.match(root.text, /id="store-menu-products"/);
+  assert.match(root.text, />gambar kosong</);
+  assert.match(root.text, /id="login-form" class="stack-form" autocomplete="off"/);
+  assert.match(root.text, /name="email" type="email" autocomplete="off" required/);
+  assert.match(root.text, /name="password" type="password" autocomplete="off" required/);
+  assert.doesNotMatch(root.text, /value="owner@tewiwi\.test"/);
+  assert.doesNotMatch(root.text, /value="Admin123!"/);
+  const orderPage = await request(app).get("/pesan.html");
+  assert.equal(orderPage.status, 200);
+  assert.match(orderPage.text, /id="customer-order-form"/);
+  assert.match(orderPage.text, /payment_proof/);
   const health = await request(app).get("/health");
   assert.equal(health.status, 200);
   const protectedResponse = await request(app).get("/products");
@@ -62,6 +104,223 @@ test("health and authentication protect the API", async () => {
     password: "wrong"
   });
   assert.equal(badLogin.status, 401);
+});
+
+test("logout revokes the existing JWT and rate limiting blocks repeated requests", async () => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  assert.equal((await request(app).get("/products").set(auth)).status, 200);
+  assert.equal((await request(app).get("/products").set(auth)).headers["cache-control"], "no-store");
+  assert.equal((await request(app).post("/auth/logout").set(auth)).status, 200);
+  const revoked = await request(app).get("/products").set(auth);
+  assert.equal(revoked.status, 401);
+  const adminLogin = await request(app).post("/auth/login").send({
+    email: "admin@test.local",
+    password: "Password123!"
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminDenied = await request(app).post("/auth/users")
+    .set({ Authorization: `Bearer ${adminLogin.body.data.token}` })
+    .send({ name: "Unauthorized", email: "unauthorized@test.local", password: "AnotherPassword123", role: "ADMIN" });
+  assert.equal(adminDenied.status, 403);
+
+  const express = require("express");
+  const { createRateLimiter } = require("../src/middleware/rateLimit");
+  const limitedApp = express();
+  limitedApp.get("/limited", createRateLimiter({
+    windowMs: 60000,
+    max: 2,
+    message: "Too many requests."
+  }), (_req, res) => res.json({ success: true }));
+  assert.equal((await request(limitedApp).get("/limited")).status, 200);
+  assert.equal((await request(limitedApp).get("/limited")).status, 200);
+  const throttled = await request(limitedApp).get("/limited");
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers["retry-after"], "60");
+});
+
+test("public customer orders calculate prices and protect uploaded payment proofs", async (t) => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  const product = await dbModule.get("SELECT id,selling_price FROM products WHERE status='ACTIVE' ORDER BY id LIMIT 1");
+  const deliveryDate = new Date();
+  deliveryDate.setHours(0, 0, 0, 0);
+  do {
+    deliveryDate.setDate(deliveryDate.getDate() + 1);
+  } while (![2, 5].includes(deliveryDate.getDay()));
+  const deliveryDateValue = [
+    deliveryDate.getFullYear(),
+    String(deliveryDate.getMonth() + 1).padStart(2, "0"),
+    String(deliveryDate.getDate()).padStart(2, "0")
+  ].join("-");
+  const invalidDeliveryDate = new Date(deliveryDate);
+  do {
+    invalidDeliveryDate.setDate(invalidDeliveryDate.getDate() + 1);
+  } while ([2, 5].includes(invalidDeliveryDate.getDay()));
+  const invalidDeliveryDateValue = [
+    invalidDeliveryDate.getFullYear(),
+    String(invalidDeliveryDate.getMonth() + 1).padStart(2, "0"),
+    String(invalidDeliveryDate.getDate()).padStart(2, "0")
+  ].join("-");
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/YQAAAABJRU5ErkJggg==",
+    "base64"
+  );
+  const submitOrder = (overrides = {}) => {
+    const fields = {
+      customer_name: "Pelanggan Online",
+      customer_phone: "+628123456789",
+      delivery_address: "Jl. Contoh No. 12, Bandung",
+      delivery_date: deliveryDateValue,
+      delivery_method: "Kurir Instant (Dipesan oleh customer)",
+      items: JSON.stringify([{ product_id: product.id, quantity: 2 }]),
+      greeting_card: "true",
+      ...overrides
+    };
+    let orderRequest = request(app).post("/orders/public");
+    for (const [key, value] of Object.entries(fields)) orderRequest = orderRequest.field(key, value);
+    return orderRequest.attach("payment_proof", png, { filename: "transfer.png", contentType: "image/png" });
+  };
+
+  const missingProof = await request(app).post("/orders/public")
+    .field("customer_name", "Tanpa Bukti");
+  assert.equal(missingProof.status, 400);
+
+  const invalidDelivery = await submitOrder({ delivery_date: invalidDeliveryDateValue });
+  assert.equal(invalidDelivery.status, 400);
+
+  const response = await submitOrder();
+  assert.equal(response.status, 201, response.body.message);
+  const orderId = response.body.data.order_id;
+  const order = await dbModule.get("SELECT * FROM orders WHERE id=?", [orderId]);
+  assert.equal(order.status, "pending");
+  assert.equal(order.total_price, Number(product.selling_price) * 2);
+  assert.equal(order.customer_phone, "+628123456789");
+  assert.equal(order.delivery_address, "Jl. Contoh No. 12, Bandung");
+  assert.match(order.notes, /kartu ucapan/i);
+  assert.match(order.payment_proof_filename, /^[a-f0-9]{48}\.png$/);
+  t.after(() => fs.promises.unlink(path.join(process.env.PAYMENT_PROOF_DIRECTORY, order.payment_proof_filename)).catch(() => {}));
+
+  const unauthorizedProof = await request(app).get(`/orders/${orderId}/payment-proof`);
+  assert.equal(unauthorizedProof.status, 401);
+  const proof = await request(app).get(`/orders/${orderId}/payment-proof`).set(auth);
+  assert.equal(proof.status, 200);
+  assert.match(proof.headers["content-type"], /image\/png/);
+  assert.match(proof.headers["cache-control"], /private/);
+  assert.equal((await request(app).get(`/payment-proofs/${order.payment_proof_filename}`)).status, 404);
+
+  const visibleOrder = await request(app).get("/orders").set(auth);
+  const storedOrder = visibleOrder.body.data.find((item) => item.id === orderId);
+  assert.equal(storedOrder.items[0].subtotal, Number(product.selling_price) * 2);
+});
+
+test("public menu reflects product edits and safely accepts uploaded product images", async () => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/YQAAAABJRU5ErkJggg==",
+    "base64"
+  );
+  const created = await request(app).post("/products").set(auth)
+    .field("name", "Blueberry Roll")
+    .field("category", "Roti")
+    .field("description", "Roti blueberry dengan cream cheese.")
+    .field("selling_price", "27000")
+    .field("quota_limit", "12")
+    .attach("image", png, { filename: "blueberry.png", contentType: "image/png" });
+  assert.equal(created.status, 201, created.body.message);
+
+  const managed = await request(app).get("/products").set(auth);
+  const product = managed.body.data.find((item) => item.name === "Blueberry Roll");
+  assert.equal(product.description, "Roti blueberry dengan cream cheese.");
+  assert.equal(product.selling_price, 27000);
+  assert.match(product.image_url, /^\/uploads\/products\/[a-f0-9]+\.png$/);
+
+  const publicMenu = await request(app).get("/products/public");
+  assert.equal(publicMenu.status, 200);
+  assert.ok(publicMenu.body.data.some((item) =>
+    item.id === product.id && item.description === product.description && item.image_url === product.image_url
+  ));
+  const imageResponse = await request(app).get(product.image_url);
+  assert.equal(imageResponse.status, 200);
+  assert.match(imageResponse.headers["content-type"], /image\/png/);
+
+  const updated = await request(app).put(`/products/${product.id}`).set(auth)
+    .field("name", "Blueberry Roll Special")
+    .field("category", "Roti")
+    .field("description", "Isi blueberry dan cream cheese.")
+    .field("selling_price", "29000")
+    .field("quota_limit", "10");
+  assert.equal(updated.status, 200);
+  const updatedProduct = await dbModule.get("SELECT * FROM products WHERE id=?", [product.id]);
+  assert.equal(updatedProduct.image_url, product.image_url);
+  assert.equal(updatedProduct.description, "Isi blueberry dan cream cheese.");
+  assert.equal((await request(app).get("/products/public")).body.data.some((item) =>
+    item.name === "Blueberry Roll Special" && item.selling_price === 29000
+  ), true);
+  const imageUpdated = await request(app).put(`/products/${product.id}`).set(auth)
+    .field("name", "Blueberry Roll Special")
+    .field("category", "Roti")
+    .field("description", "Isi blueberry dan cream cheese.")
+    .field("selling_price", "29000")
+    .field("quota_limit", "10")
+    .attach("image", png, { filename: "blueberry-updated.png", contentType: "image/png" });
+  assert.equal(imageUpdated.status, 200);
+  const imageUpdatedProduct = await dbModule.get("SELECT image_url FROM products WHERE id=?", [product.id]);
+  assert.notEqual(imageUpdatedProduct.image_url, product.image_url);
+  assert.equal((await request(app).get(product.image_url)).status, 404);
+  await fs.promises.unlink(path.resolve("public", imageUpdatedProduct.image_url.slice(1)));
+
+  const rejected = await request(app).post("/products").set(auth)
+    .field("name", "Unsafe")
+    .field("category", "Roti")
+    .field("selling_price", "1000")
+    .field("quota_limit", "1")
+    .attach("image", Buffer.from("<svg></svg>"), { filename: "unsafe.svg", contentType: "image/svg+xml" });
+  assert.equal(rejected.status, 400);
+});
+
+test("storefront hero image is replaceable by staff and shown publicly", async (t) => {
+  t.after(() => fs.promises.rm(process.env.STOREFRONT_IMAGE_DIRECTORY, { recursive: true, force: true }));
+  await fs.promises.rm(process.env.STOREFRONT_IMAGE_DIRECTORY, { recursive: true, force: true });
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/YQAAAABJRU5ErkJggg==",
+    "base64"
+  );
+
+  const initial = await request(app).get("/storefront/public");
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.data.hero_image_url, "");
+  const unauthorized = await request(app).put("/storefront/hero-image")
+    .attach("image", png, { filename: "hero.png", contentType: "image/png" });
+  assert.equal(unauthorized.status, 401);
+
+  const uploaded = await request(app).put("/storefront/hero-image").set(auth)
+    .attach("image", png, { filename: "hero.png", contentType: "image/png" });
+  assert.equal(uploaded.status, 200, uploaded.body.message);
+  const firstUrl = uploaded.body.data.hero_image_url;
+  assert.match(firstUrl, /^\/uploads\/storefront\/[a-f0-9]+\.png$/);
+  assert.equal((await request(app).get(firstUrl)).status, 200);
+  assert.equal((await request(app).get("/storefront/public")).body.data.hero_image_url, firstUrl);
+
+  const replaced = await request(app).put("/storefront/hero-image").set(auth)
+    .attach("image", png, { filename: "hero-new.png", contentType: "image/png" });
+  assert.equal(replaced.status, 200, replaced.body.message);
+  const secondUrl = replaced.body.data.hero_image_url;
+  assert.notEqual(secondUrl, firstUrl);
+  assert.equal((await request(app).get(firstUrl)).status, 404);
+  assert.equal((await request(app).get(secondUrl)).status, 200);
+
+  const removed = await request(app).delete("/storefront/hero-image").set(auth);
+  assert.equal(removed.status, 200);
+  assert.equal((await request(app).get(secondUrl)).status, 404);
+  assert.equal((await request(app).get("/storefront/public")).body.data.hero_image_url, "");
 });
 
 test("quota is enforced per delivery date", async () => {
@@ -111,6 +370,71 @@ test("quota is enforced per delivery date", async () => {
   assert.equal(otherDate.status, 201);
 });
 
+test("Paket Alit rejects a 25-box confirmed load against the 20-slot plan limit", async () => {
+  await resetDatabase();
+  await dbModule.run("UPDATE products SET quota_limit=20 WHERE name='Paket Alit'");
+  const auth = { Authorization: `Bearer ${await login()}` };
+  const first = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan",
+    order_date: "2026-12-11",
+    delivery_date: "2026-12-15",
+    delivery_method: "Delivery",
+    status: "confirmed",
+    items: [{ product_id: 2, quantity: 15 }]
+  });
+  assert.equal(first.status, 201);
+
+  const exceeded = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan kedua",
+    order_date: "2026-12-11",
+    delivery_date: "2026-12-15",
+    delivery_method: "Delivery",
+    status: "confirmed",
+    items: [{ product_id: 2, quantity: 10 }]
+  });
+  assert.equal(exceeded.status, 409);
+  assert.match(exceeded.body.message, /Kuota Paket Alit terlampaui/);
+  assert.equal(exceeded.body.data.booked, 15);
+  assert.equal(exceeded.body.data.limit, 20);
+
+  const emptyItems = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pesanan kosong",
+    order_date: "2026-12-11",
+    delivery_date: "2026-12-18",
+    delivery_method: "Delivery",
+    items: []
+  });
+  assert.equal(emptyItems.status, 400);
+  const invalidDate = await request(app).post("/orders").set(auth).send({
+    customer_name: "Tanggal tidak valid",
+    order_date: "2026-12-11",
+    delivery_date: "2026-02-31",
+    delivery_method: "Delivery",
+    items: [{ product_id: 3, quantity: 1 }]
+  });
+  assert.equal(invalidDate.status, 400);
+
+  const sokupanFirst = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan",
+    order_date: "2026-12-11",
+    delivery_date: "2026-12-18",
+    delivery_method: "Delivery",
+    status: "confirmed",
+    items: [{ product_id: 3, quantity: 3 }]
+  });
+  assert.equal(sokupanFirst.status, 201);
+  const sokupanExceeded = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan kedua",
+    order_date: "2026-12-11",
+    delivery_date: "2026-12-18",
+    delivery_method: "Delivery",
+    status: "confirmed",
+    items: [{ product_id: 3, quantity: 1 }]
+  });
+  assert.equal(sokupanExceeded.status, 409);
+  assert.match(sokupanExceeded.body.message, /Kuota Sokupan terlampaui/);
+});
+
 test("stock shortage is reported and confirmed stock is deducted once", async () => {
   await resetDatabase();
   const token = await login();
@@ -125,6 +449,11 @@ test("stock shortage is reported and confirmed stock is deducted once", async ()
   });
   assert.equal(created.status, 201);
   assert.equal(created.body.data.inventory_status, "INSUFFICIENT");
+  const shortages = JSON.parse((await dbModule.get(
+    "SELECT inventory_shortages FROM orders WHERE id=?",
+    [created.body.data.order_id]
+  )).inventory_shortages);
+  assert.ok(Math.abs(shortages[0].shortage - 571.4285714286) < 0.001);
   const flour = await dbModule.get("SELECT stock FROM ingredients WHERE name='Tepung'");
   assert.equal(flour.stock, 0);
 
@@ -216,7 +545,11 @@ test("net revenue settings and local forecast are available", async () => {
   assert.equal(forecast.body.data.delivery_date, "2026-12-15");
   assert.equal(forecast.body.data.method, "weekday_linear_trend");
   assert.equal(forecast.body.data.history_available, false);
-  assert.equal(forecast.body.data.predictions.length, 2);
+  assert.equal(forecast.body.data.predictions.length, 3);
+  process.env.GENAI_API_URL = "";
+  const insights = await request(app).post("/ai/insights").set(auth).send({});
+  assert.equal(insights.status, 200);
+  assert.match(insights.body.data.summary, /pesanan mendatang/);
 
   const createdEmployee = await request(app).post("/finance/employees").set(auth).send({
     name: "Budi",
@@ -250,4 +583,35 @@ test("net revenue settings and local forecast are available", async () => {
   });
   assert.equal(commission.status, 201);
   assert.equal(commission.body.data.total, 2700);
+});
+
+test("local regression forecast learns a rising weekday demand from 12 weeks", async () => {
+  await resetDatabase();
+  const token = await login();
+  const product = await dbModule.get("SELECT id,selling_price FROM products WHERE status='ACTIVE' ORDER BY id LIMIT 1");
+  const target = new Date("2026-12-15T00:00:00.000Z");
+  for (let weeks = 12; weeks >= 1; weeks--) {
+    const delivery = new Date(target);
+    delivery.setUTCDate(delivery.getUTCDate() - weeks * 7);
+    const deliveryDate = delivery.toISOString().slice(0, 10);
+    const quantity = (13 - weeks) * 2;
+    const order = await dbModule.run(
+      "INSERT INTO orders (customer_name,order_date,delivery_date,delivery_method,status,total_price) VALUES (?,?,?,?,?,?)",
+      ["Data historis", deliveryDate, deliveryDate, "Data sintetis", "completed", product.selling_price * quantity]
+    );
+    await dbModule.run(
+      "INSERT INTO order_items (order_id,product_id,quantity,unit_price,subtotal) VALUES (?,?,?,?,?)",
+      [order.id, product.id, quantity, product.selling_price, product.selling_price * quantity]
+    );
+  }
+
+  const forecast = await request(app).post("/ai/predictions").set({ Authorization: `Bearer ${token}` }).send({
+    delivery_date: "2026-12-15"
+  });
+  assert.equal(forecast.status, 200);
+  assert.equal(forecast.body.data.history_available, true);
+  assert.equal(forecast.body.data.training_dates, 12);
+  const prediction = forecast.body.data.predictions.find((item) => item.product_id === product.id);
+  assert.equal(prediction.predicted_quantity, 26);
+  assert.equal(prediction.trend_per_week, 2);
 });

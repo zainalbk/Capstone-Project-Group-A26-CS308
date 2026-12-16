@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('OWNER','ADMIN')),
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -14,6 +15,8 @@ CREATE TABLE IF NOT EXISTS products (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   category TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
   selling_price INTEGER NOT NULL CHECK (selling_price >= 0),
   quota_limit INTEGER NOT NULL CHECK (quota_limit >= 0),
   status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','INACTIVE')),
@@ -59,12 +62,15 @@ CREATE TABLE IF NOT EXISTS stock_movements (
 CREATE TABLE IF NOT EXISTS orders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   customer_name TEXT NOT NULL,
+  customer_phone TEXT,
+  delivery_address TEXT,
   order_date TEXT NOT NULL,
   delivery_date TEXT NOT NULL,
   delivery_method TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   total_price INTEGER NOT NULL CHECK (total_price >= 0),
   notes TEXT,
+  payment_proof_filename TEXT,
   inventory_status TEXT,
   inventory_shortages TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -117,6 +123,11 @@ CREATE TABLE IF NOT EXISTS sales_records (
 CREATE TABLE IF NOT EXISTS business_settings (
   setting_key TEXT PRIMARY KEY,
   setting_value REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS storefront_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL
 );
 
 INSERT OR IGNORE INTO business_settings (setting_key,setting_value)

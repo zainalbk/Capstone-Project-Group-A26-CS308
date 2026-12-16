@@ -15,30 +15,67 @@ Prototype backend untuk manajemen pesanan, kuota pengiriman, stok bahan baku, re
 ```powershell
 npm.cmd install
 Copy-Item .env.example .env
+# Set JWT_SECRET to a fresh value from:
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 npm.cmd run migrate
+# For a local demo only; never run this in production.
 npm.cmd run seed
 npm.cmd start
 ```
 
-Server default: `http://localhost:3000`. Dashboard tersedia di `/`, sedangkan `/health` memeriksa kesehatan API dan `/api-info` menampilkan informasi layanan.
+Paste the generated random value into `JWT_SECRET` in `.env`. For a real installation, set a unique `OWNER_EMAIL` and `OWNER_PASSWORD` (at least 16 characters) and run `npm.cmd run bootstrap:owner`; do not run the demo seed. Server default: `http://localhost:3000`. Etalase menu tersedia di `/`, formulir pesanan pelanggan di `/pesan.html`, dan dashboard operasional melalui tombol masuk. `/health` memeriksa kesehatan API dan `/api-info` menampilkan informasi layanan.
 
-Dashboard menyediakan ringkasan operasional, input dan perubahan pesanan, jadwal rutin Selasa/Jumat serta tanggal khusus, pratinjau kuota, katalog dan pengaturan kuota produk, stok dan resep bahan, omzet kotor/bersih, pengelolaan komisi karyawan, serta ringkasan dan prediksi permintaan. Seed demo menambahkan 12 minggu data penjualan sintetis pada Selasa/Jumat. Tanpa layanan AI eksternal, prediksi memakai baseline tren linear dari pesanan terkonfirmasi pada hari yang sama selama 12 minggu terakhir; ini merupakan baseline statistik, bukan model ML terlatih. Data kosong ditandai secara eksplisit.
+Dashboard menyediakan ringkasan operasional, input dan perubahan pesanan, jadwal rutin Selasa/Jumat serta tanggal khusus, pratinjau kuota, katalog menu yang dapat ditambah dan diedit (nama, kategori, harga, deskripsi, foto, dan kuota), pengaturan foto utama beranda, stok dan resep bahan, omzet kotor/bersih, pengelolaan komisi karyawan, serta ringkasan dan prediksi permintaan. Foto utama beranda dan foto menu menerima JPG, PNG, atau WebP hingga 2 MB dan ditampilkan pada etalase publik; jika foto utama belum diunggah, area tersebut menampilkan “gambar kosong”. Formulir pesanan pelanggan menghitung total berdasarkan harga produk di database, menerima bukti pembayaran JPG/PNG/WebP/PDF maksimal 10 MB, dan menyimpan bukti di luar direktori publik agar hanya staf terautentikasi yang dapat melihatnya. Seed demo menambahkan 12 minggu data penjualan sintetis pada Selasa/Jumat. Prediksi lokal memasang regresi linear pada histori 12 pekan untuk hari pengiriman yang sama; layanan ML dan Generative AI eksternal dapat dikonfigurasi melalui environment, dengan fallback lokal saat belum dikonfigurasi. Data kosong ditandai secara eksplisit.
+
+## Status terhadap Project Plan
+
+| Fitur/hasil kerja | Status implementasi |
+|---|---|
+| Pesanan, jadwal Selasa/Jumat/custom, validasi kuota produk | Tersedia; kuota disimpan per produk dan diuji dengan skenario Paket Alit 15 + 10 terhadap limit 20. |
+| Kalkulasi resep, pengurangan stok, peringatan kekurangan | Tersedia; diuji pada contoh 100 pcs, kebutuhan tepung sekitar 3,57 kg dengan kekurangan sekitar 0,57 kg. |
+| Rekap omzet dan komisi fleksibel | Tersedia; metode komisi persentase maupun nominal tetap didukung. |
+| Prediksi dan insight operasional | Regresi lokal dan fallback insight tersedia; endpoint ML/GenAI eksternal siap dikonfigurasi. Akurasi target dan kredensial model eksternal belum ditetapkan. |
+| Data historis sintetis dan pengujian fungsional | Seed menyediakan 12 pekan data; `npm.cmd test` mencakup alur API, kuota, stok, prediksi, dan akses. |
+| Panduan penggunaan dan deployment online | Setup, endpoint, dan aturan operasional didokumentasikan di README; aplikasi dapat dijalankan lewat Docker. Deployment ke domain publik dan laporan Google Sheets belum dilakukan karena memerlukan hosting, domain/TLS, dan workspace tim. |
+
+## Panduan singkat
+
+1. Masuk sebagai Owner/Admin, lalu buka **Menu** untuk menambah produk, memasukkan harga, batas kuota, resep, dan foto.
+2. Buka **Bahan baku** untuk mencatat stok. Kebutuhan dihitung dari resep saat pesanan disimpan; stok dipotong ketika pesanan dikonfirmasi.
+3. Buka **Pesanan** untuk membuat atau mengubah tanggal dan jumlah. Pesanan yang dikonfirmasi/completed memakai kuota hari tersebut.
+4. Buka **Keuangan** untuk meninjau omzet, mengatur persentase bersih, karyawan, dan komisi.
+5. Gunakan ringkasan/prediksi pada dashboard untuk melihat tren pesanan dan rekomendasi stok.
+
+## Pengamanan deployment
+
+- Server lokal hanya bind ke `127.0.0.1`; Docker bind ke jaringan container. Publikasikan hanya di belakang reverse proxy HTTPS.
+- `JWT_SECRET` wajib acak dan minimal 32 byte. Jangan pernah commit `.env`; `.dockerignore` juga mencegahnya masuk ke image.
+- Docker meminta kredensial Owner unik, membuat Owner pertama melalui bootstrap, tidak menjalankan seed akun demo, dan menyimpan database serta unggahan pada volume persisten.
+- Jika bootstrap menemui Owner demo bawaan (`owner@tewiwi.test`), bootstrap mengganti kredensialnya dengan nilai dari environment dan menghapus akun Admin demo bawaan.
+- Login dibatasi 10 percobaan per 15 menit per alamat IP; pesanan publik dibatasi 30 per jam per proses. Untuk beberapa replika, tambahkan rate-limit bersama di reverse proxy/WAF. CORS menggunakan allowlist, dan endpoint mengirim CSP serta header keamanan.
+- Token berlaku satu jam dan dicabut di server saat logout. Password untuk akun baru minimal 12 karakter; bootstrap Owner mensyaratkan 16 karakter.
+- Konfigurasi `TRUST_PROXY` hanya boleh diisi jika jumlah/alamat proxy tepercaya diketahui. Pastikan reverse proxy mengaktifkan TLS dan membatasi akses jaringan/database.
+
+Untuk pemeriksaan lokal, jalankan `npm.cmd test`. Test suite juga memeriksa logout/revokasi token, rate limiting, header keamanan, validasi kuota dan kalkulasi stok berdasarkan contoh project plan.
 
 ## Docker
 
 ```powershell
 Copy-Item .env.example .env
+# Isi JWT_SECRET, OWNER_EMAIL, dan OWNER_PASSWORD dengan nilai unik sebelum deploy.
 docker compose up --build
 ```
 
-## Akun demo
+## Akun demo lokal saja
 
 - Owner: `owner@tewiwi.test` / `Admin123!`
 - Admin: `admin@tewiwi.test` / `Admin123!`
 
+Kredensial ini hanya untuk database lokal baru yang dibuat dengan `npm.cmd run seed`. Jangan gunakan atau seed akun tersebut pada deployment publik. Docker mewajibkan bootstrap dengan kredensial Owner yang ditetapkan sendiri di `.env`. Pada database lokal yang sudah diamankan lewat bootstrap, gunakan `OWNER_EMAIL` dan `OWNER_PASSWORD` dari `.env`; password demo lama sudah tidak berlaku.
+
 ## Kontrak API
 
-Gunakan header `Authorization: Bearer <token>` untuk endpoint selain login dan health.
+Gunakan header `Authorization: Bearer <token>` untuk endpoint internal selain login, health, menu publik, dan pengiriman pesanan pelanggan.
 
 Format sukses:
 
@@ -67,10 +104,15 @@ Format error:
 | GET | `/health` | Pemeriksaan kesehatan |
 | POST | `/auth/login` | Login dan memperoleh JWT |
 | POST | `/auth/logout` | Logout stateless |
+| GET | `/products/public` | Menu aktif untuk etalase dan formulir pemesanan |
+| GET | `/storefront/public` | Pengaturan publik foto utama beranda |
+| PUT/DELETE | `/storefront/hero-image` | Unggah atau hapus foto utama beranda (autentikasi) |
 | GET/POST | `/products` | Daftar dan tambah produk |
 | GET/PUT/DELETE | `/products/:id` | Detail, ubah, atau nonaktifkan produk |
 | GET/POST | `/orders` | Daftar dan tambah pesanan |
+| POST | `/orders/public` | Buat pesanan pelanggan dan unggah bukti pembayaran (multipart/form-data) |
 | GET/PUT/DELETE | `/orders/:id` | Detail, ubah, atau batalkan pesanan |
+| GET | `/orders/:id/payment-proof` | Lihat bukti pembayaran setelah autentikasi |
 | PATCH | `/orders/:id/status` | Ubah status pesanan |
 | GET/POST | `/inventory/ingredients` | Daftar dan tambah bahan baku |
 | PATCH | `/inventory/ingredients/:id/stock` | IN, OUT, atau ADJUSTMENT stok |

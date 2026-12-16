@@ -1,5 +1,7 @@
 node_modules/
 data/
 test/test.db
+test/payment-proofs/
+public/uploads/products/
 .env
 npm-debug.log*

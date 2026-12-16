@@ -4,23 +4,29 @@ const jwt = require("jsonwebtoken");
 const { z } = require("zod");
 const { get, run } = require("../db");
 const { authenticate } = require("../middleware/auth");
+const { createRateLimiter } = require("../middleware/rateLimit");
 
 const router = express.Router();
+const loginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 1000 : 10,
+  message: "Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit."
+});
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginRateLimit, async (req, res, next) => {
   try {
     const body = z.object({
-      email: z.string().email(),
-      password: z.string().min(1)
+      email: z.string().email().max(254),
+      password: z.string().min(1).max(128)
     }).parse(req.body);
     const user = await get("SELECT * FROM users WHERE email = ?", [body.email.toLowerCase()]);
     if (!user || !(await bcrypt.compare(body.password, user.password_hash))) {
       return res.status(401).json({ success: false, message: "Email atau password salah", data: null });
     }
     const token = jwt.sign(
-      { sub: user.id, name: user.name, role: user.role },
-      process.env.JWT_SECRET || "development-only-secret",
-      { expiresIn: "8h" }
+      { sub: user.id, ver: user.token_version },
+      process.env.JWT_SECRET,
+      { algorithm: "HS256", expiresIn: "1h", issuer: "tewiwi-bakehouse", audience: "tewiwi-web" }
     );
     res.json({
       success: true,
@@ -33,8 +39,11 @@ router.post("/login", async (req, res, next) => {
   }
 });
 
-router.post("/logout", authenticate, (_req, res) => {
-  res.json({ success: true, message: "Logout berhasil. Hapus token di klien.", data: null });
+router.post("/logout", authenticate, async (req, res, next) => {
+  try {
+    await run("UPDATE users SET token_version=token_version+1 WHERE id=?", [req.user.sub]);
+    res.json({ success: true, message: "Sesi berhasil dicabut.", data: null });
+  } catch (error) { next(error); }
 });
 
 router.post("/users", authenticate, async (req, res, next) => {
@@ -43,9 +52,9 @@ router.post("/users", authenticate, async (req, res, next) => {
       return res.status(403).json({ success: false, message: "Hanya owner yang dapat membuat pengguna", data: null });
     }
     const body = z.object({
-      name: z.string().trim().min(1),
-      email: z.string().email(),
-      password: z.string().min(8),
+      name: z.string().trim().min(1).max(120),
+      email: z.string().email().max(254),
+      password: z.string().min(12).max(128),
       role: z.enum(["OWNER", "ADMIN"])
     }).parse(req.body);
     const passwordHash = await bcrypt.hash(body.password, 12);

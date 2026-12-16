@@ -9,11 +9,46 @@ const orderRoutes = require("./routes/orders");
 const inventoryRoutes = require("./routes/inventory");
 const financeRoutes = require("./routes/finance");
 const aiRoutes = require("./routes/ai");
+const storefrontRoutes = require("./routes/storefront");
 
 const app = express();
-app.use(cors({ origin: process.env.CORS_ORIGIN || "*" }));
+const jwtSecret = process.env.JWT_SECRET || "";
+if (Buffer.byteLength(jwtSecret, "utf8") < 32 || jwtSecret === "change-this-in-production") {
+  throw new Error("JWT_SECRET harus diatur dengan rahasia acak minimal 32 byte sebelum server dijalankan.");
+}
+const allowedOrigins = (process.env.CORS_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+if (allowedOrigins.includes("*")) {
+  throw new Error("CORS_ORIGIN tidak boleh memakai wildcard; cantumkan origin tepercaya secara eksplisit.");
+}
+if (process.env.TRUST_PROXY) {
+  const proxySetting = process.env.TRUST_PROXY;
+  app.set("trust proxy", /^\d+$/.test(proxySetting) ? Number(proxySetting) : proxySetting);
+}
+app.disable("x-powered-by");
+app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : false }));
+app.use((req, res, next) => {
+  res.set({
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin"
+  });
+  if (req.secure) res.set("Strict-Transport-Security", "max-age=31536000");
+  next();
+});
+const noStore = (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+};
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "..", "public")));
+app.use("/uploads/storefront", express.static(storefrontRoutes.uploadDirectory));
 
 app.get("/api-info", (_req, res) => {
   res.json({
@@ -31,23 +66,26 @@ app.get("/health", (_req, res) => {
   res.json({ success: true, data: { status: "ok" } });
 });
 
-app.use("/auth", authRoutes);
-app.use("/products", productRoutes);
-app.use("/orders", orderRoutes);
-app.use("/inventory", inventoryRoutes);
-app.use("/finance", financeRoutes);
-app.use("/ai", aiRoutes);
+app.use("/auth", noStore, authRoutes);
+app.use("/products", noStore, productRoutes);
+app.use("/storefront", noStore, storefrontRoutes.router);
+app.use("/orders", noStore, orderRoutes);
+app.use("/inventory", noStore, inventoryRoutes);
+app.use("/finance", noStore, financeRoutes);
+app.use("/ai", noStore, aiRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: "Endpoint tidak ditemukan", data: null });
 });
 
 app.use((error, _req, res, _next) => {
-  const status = error.status || 500;
-  res.status(status).json({
+  const status = Number(error.status);
+  const isClientError = status >= 400 && status < 500;
+  if (!isClientError) console.error(error);
+  res.status(isClientError ? status : 500).json({
     success: false,
-    message: error.message || "Terjadi kesalahan internal",
-    data: error.data || null
+    message: isClientError ? error.message : "Terjadi kesalahan internal",
+    data: isClientError ? error.data || null : null
   });
 });
 
