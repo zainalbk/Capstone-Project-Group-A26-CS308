@@ -39,13 +39,47 @@ Dashboard menyediakan ringkasan operasional, input dan perubahan pesanan, jadwal
 | Data historis sintetis dan pengujian fungsional | Seed menyediakan 12 pekan data; `npm.cmd test` mencakup alur API, kuota, stok, prediksi, dan akses. |
 | Panduan penggunaan dan deployment online | Setup, endpoint, dan aturan operasional didokumentasikan di README; aplikasi dapat dijalankan lewat Docker. Deployment ke domain publik dan laporan Google Sheets belum dilakukan karena memerlukan hosting, domain/TLS, dan workspace tim. |
 
-## Panduan singkat
+## Panduan penggunaan aplikasi
 
-1. Masuk sebagai Owner/Admin, lalu buka **Menu** untuk menambah produk, memasukkan harga, batas kuota, resep, dan foto.
-2. Buka **Bahan baku** untuk mencatat stok. Kebutuhan dihitung dari resep saat pesanan disimpan; stok dipotong ketika pesanan dikonfirmasi.
-3. Buka **Pesanan** untuk membuat atau mengubah tanggal dan jumlah. Pesanan yang dikonfirmasi/completed memakai kuota hari tersebut.
-4. Buka **Keuangan** untuk meninjau omzet, mengatur persentase bersih, karyawan, dan komisi.
-5. Gunakan ringkasan/prediksi pada dashboard untuk melihat tren pesanan dan rekomendasi stok.
+### Situs demo
+
+Buka [Tewiwi Bakehouse](https://tewiwi-bakehouse-a26-cs308.netlify.app). Pelanggan dapat melihat etalase dan memesan tanpa akun. Dashboard operasional memerlukan akun Owner atau Admin yang diberikan pengelola; jangan masukkan kredensial ke README atau membagikannya di ruang publik.
+
+### Alur pelanggan
+
+1. Pilih menu aktif di etalase, lalu tekan **Pesan sekarang**.
+2. Isi nama dan nomor WhatsApp, pilih produk serta jumlah, lalu tentukan tanggal pengiriman. Jadwal rutin adalah Selasa dan Jumat; untuk tanggal lain, hubungi toko melalui WhatsApp paling lambat H-2.
+3. Pilih metode pengiriman dan lengkapi alamat bila diminta. Periksa total dan detail pesanan.
+4. Transfer mengikuti instruksi pada formulir, kemudian unggah bukti pembayaran JPG, PNG, WebP, atau PDF (maksimal 10 MB) dan kirim pesanan.
+5. Simpan nomor pesanan yang tampil setelah pengiriman formulir. Buka **Lacak Pesanan**, lalu masukkan nomor pesanan dan nomor WhatsApp yang digunakan saat memesan.
+
+Pesanan baru berstatus **Pending** sampai tim memverifikasi pembayaran. Pelanggan dapat melihat progres Pending, Dikonfirmasi, Selesai, atau Dibatalkan pada halaman pelacakan.
+
+### Alur Owner/Admin
+
+1. Pilih **Masuk operasional** dan gunakan akun yang diberikan pengelola.
+2. Pada **Ringkasan**, tinjau pesanan terbaru, peringatan stok, insight operasional, prediksi, dan riwayat insight.
+3. Pada **Pesanan**, cari atau filter pesanan. Periksa detail dan bukti pembayaran sebelum mengonfirmasi. Pesanan terkonfirmasi menggunakan kuota dan memperbarui pencatatan stok sesuai resep; tandai selesai setelah proses pesanan selesai.
+4. Pada **Menu**, Owner dapat mengelola produk, harga, kuota, status aktif, foto produk, dan foto utama beranda. Foto produk menerima JPG, PNG, atau WebP hingga 2 MB; menu nonaktif tidak tampil di etalase.
+5. Pada **Bahan Baku**, catat stok masuk, keluar, atau penyesuaian; tinjau stok minimum dan kelola resep produk.
+6. Pada **Keuangan**, pilih rentang tanggal untuk meninjau omzet. Tab komisi berisi pengelolaan karyawan, perhitungan, dan riwayat komisi sesuai hak akses.
+
+### Mencoba insight dan prediksi AI
+
+1. Masuk ke dashboard dan buka bagian **Insight & Prediksi** pada halaman Ringkasan.
+2. Tekan **Buat Ringkasan Operasional**. Hasil berlabel **AI** berasal dari provider AI yang terhubung; **Aturan lokal** menandakan aplikasi memakai fallback lokal.
+3. Ringkasan tersimpan di riwayat dan dibatasi satu ringkasan per hari (WIB). Jika ringkasan hari ini sudah ada, aplikasi menampilkannya kembali, bukan membuat panggilan AI baru.
+4. Tekan **Prediksi Pengiriman** untuk melihat perkiraan kebutuhan produk. Tanpa layanan ML eksternal, prediksi memakai baseline regresi lokal dari histori penjualan hingga 12 minggu.
+
+Data historis yang diberi label sintetis hanya untuk demonstrasi, bukan transaksi pelanggan atau catatan pembukuan sebenarnya. Jika ringkasan AI belum aktif, pengelola perlu memeriksa konfigurasi `GEMINI_API_KEY` di environment Netlify dan status integrasi setelah deploy.
+
+### Bantuan dan keamanan
+
+- Jika pesanan tidak ditemukan, periksa kembali nomor pesanan dan nomor WhatsApp.
+- Bukti pembayaran harus berformat JPG, PNG, WebP, atau PDF dan maksimal 10 MB; foto produk maksimal 2 MB.
+- Jika dashboard gagal memuat data, periksa koneksi internet, muat ulang, atau gunakan tombol **Coba Lagi**.
+- Jangan membagikan kata sandi, token login, connection string, service-role key, atau API key. Keluar dari dashboard setelah selesai, terutama pada perangkat bersama.
+- Untuk bantuan pemesanan, gunakan tautan WhatsApp pada situs. Untuk akses dashboard, hubungi pengelola.
 
 ## Pengamanan deployment
 
