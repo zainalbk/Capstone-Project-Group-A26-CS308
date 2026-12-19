@@ -108,6 +108,8 @@ function showOrderSuccess(orderId) {
   document.querySelector("#success-confirm-link").href = whatsappLink(confirmationMessage);
   document.querySelector("#success-track-link").href =
     `/lacak.html?order=${encodeURIComponent(orderNumber.slice(1))}`;
+  document.querySelector("#success-track-link").target = "_blank";
+  document.querySelector("#success-track-link").rel = "noopener noreferrer";
 
   document.querySelector(".order-header").classList.add("hidden");
   document.querySelector(".order-intro").classList.add("hidden");

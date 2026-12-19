@@ -6,6 +6,18 @@ const { authenticate } = require("../middleware/auth");
 const router = express.Router();
 router.use(authenticate);
 
+router.get("/status", async (req, res) => {
+  res.json({
+    success: true,
+    message: "Status integrasi layanan AI",
+    data: {
+      ml: Boolean(process.env.ML_API_URL),
+      genai: Boolean(process.env.GENAI_API_URL || process.env.GENAI_API_KEY),
+      timeout_ms: Number(process.env.AI_REQUEST_TIMEOUT_MS || 5000)
+    }
+  });
+});
+
 function dateOnly(date) {
   return date.toISOString().slice(0, 10);
 }
@@ -85,6 +97,56 @@ async function callAi(url, apiKey, payload) {
     });
     if (!response.ok) throw new Error(`AI service returned HTTP ${response.status}`);
     return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function callOpenAi(apiKey, payload) {
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    Number(process.env.AI_REQUEST_TIMEOUT_MS || 5000)
+  );
+  try {
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model: process.env.GENAI_MODEL || "gpt-4o-mini",
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: "Bertindaklah sebagai asisten operasional toko roti. Berikan ringkasan singkat dan rekomendasi praktis hanya berdasarkan data yang diberikan. Balas dalam Bahasa Indonesia sebagai JSON dengan properti summary (string) dan recommendations (array string). Jangan mengarang data."
+          },
+          { role: "user", content: JSON.stringify(payload) }
+        ]
+      }),
+      signal: controller.signal
+    });
+    if (!response.ok) throw new Error(`OpenAI API returned HTTP ${response.status}`);
+    const result = await response.json();
+    const content = result.choices?.[0]?.message?.content;
+    if (typeof content !== "string") throw new Error("OpenAI returned no insight content.");
+
+    let insight;
+    try {
+      insight = JSON.parse(content);
+    } catch {
+      throw new Error("OpenAI returned invalid JSON for operational insights.");
+    }
+    if (
+      typeof insight.summary !== "string" ||
+      !Array.isArray(insight.recommendations) ||
+      insight.recommendations.some((item) => typeof item !== "string")
+    ) {
+      throw new Error("OpenAI returned insights in an unsupported format.");
+    }
+    return insight;
   } finally {
     clearTimeout(timeout);
   }
@@ -183,7 +245,11 @@ router.post("/insights", async (req, res, next) => {
       upcoming_orders: upcoming,
       next_delivery: { date: nextScheduledDelivery(), ...nextDeliveryOrders[0] }
     };
-    const response = await callAi(process.env.GENAI_API_URL, process.env.GENAI_API_KEY, payload);
+    const response = process.env.GENAI_API_URL
+      ? await callAi(process.env.GENAI_API_URL, process.env.GENAI_API_KEY, payload)
+      : process.env.GENAI_API_KEY
+        ? await callOpenAi(process.env.GENAI_API_KEY, payload)
+        : null;
     if (!response) {
       const upcomingCount = upcoming.reduce((total, row) => total + Number(row.order_count), 0);
       const pendingCount = Number(upcoming.find((row) => row.status === "pending")?.order_count || 0);

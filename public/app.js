@@ -61,6 +61,7 @@ const state = {
   dashboardForecastMarkup: "",
   dashboardForecastLoading: false,
   dashboardInsightsLoading: false,
+  aiStatus: { ml: false, genai: false, timeout_ms: 5000 },
   revenue: { summary: { total: 0, transaction_count: 0 }, transactions: [], by_product: [] }
 };
 
@@ -202,7 +203,7 @@ function requestLogout() {
 }
 
 async function loadData() {
-  const [products, orders, ingredients, recipes, movements, revenue, employees, commissions, financeSettings, storefront] = await Promise.all([
+  const [products, orders, ingredients, recipes, movements, revenue, employees, commissions, financeSettings, storefront, aiStatus] = await Promise.all([
     api("/products"),
     api("/orders"),
     api("/inventory/ingredients"),
@@ -212,7 +213,8 @@ async function loadData() {
     api("/finance/employees"),
     api("/finance/commissions"),
     api("/finance/settings"),
-    api("/storefront/public")
+    api("/storefront/public"),
+    api("/ai/status")
   ]);
   state.products = products || [];
   state.orders = orders || [];
@@ -223,6 +225,7 @@ async function loadData() {
   state.employees = employees || [];
   state.commissions = commissions || [];
   state.financeSettings = financeSettings || { net_revenue_percentage: 100 };
+  state.aiStatus = aiStatus || state.aiStatus;
   state.heroImageUrl = storefront?.hero_image_url || "";
   applyHeroImage(state.heroImageUrl);
 }
@@ -502,6 +505,9 @@ function renderDashboard() {
   const totalQuota = state.products.filter((item) => item.status === "ACTIVE")
     .reduce((sum, item) => sum + Number(item.quota_limit || 0), 0);
   const lowStockFoot = `${lowStock.filter((item) => Number(item.stock) <= 0).length} habis, ${lowStock.filter((item) => Number(item.stock) > 0).length} perlu restok`;
+  const aiStatusLabel = state.aiStatus?.ml || state.aiStatus?.genai
+    ? `AI terhubung · ML ${state.aiStatus.ml ? "aktif" : "belum"} · GenAI ${state.aiStatus.genai ? "aktif" : "belum"}`
+    : "AI belum dihubungkan · menggunakan mode lokal";
   const ownerMetrics = `
       <article class="metric-card"><div class="metric-head">Omzet ${period.label}</div><div class="metric-value">${currency(monthRevenue)}</div><div class="metric-foot">Batch ${period.label}</div></article>
       <article class="metric-card"><div class="metric-head">Jumlah Pesanan</div><div class="metric-value">${monthOrders.length}</div><div class="metric-foot">${dashboardDateLabel(nextDates[0])} &amp; ${dashboardDateLabel(nextDates[1])}</div></article>
@@ -538,7 +544,7 @@ function renderDashboard() {
     </div>
     <section class="panel dashboard-insights-panel">
       <div class="dashboard-insights-header">
-        <div><h2>Insight &amp; Prediksi</h2><p>Rekomendasi harian dapur dan proyeksi kebutuhan batch pengiriman.</p></div>
+        <div><h2>Insight &amp; Prediksi</h2><p>Rekomendasi harian dapur dan proyeksi kebutuhan batch pengiriman.</p><span class="ai-config-status${state.aiStatus?.ml || state.aiStatus?.genai ? " connected" : ""}">${escapeHtml(aiStatusLabel)}</span></div>
         <div class="dashboard-insights-actions">
           <button id="generate-insights" class="button-primary" type="button">✧ Buat Ringkasan Operasional</button>
           <button id="generate-forecast" class="button-outline" type="button">↗ Prediksi Pengiriman</button>
@@ -3313,8 +3319,11 @@ window.addEventListener("beforeunload", (event) => {
 if (state.token && state.user) openDashboard();
 else showStorefront();
 
-/* Rute hash yang tidak dikenal menampilkan halaman 404. */
-const hashRoute = () => window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+/* Hanya hash dengan awalan "#/" yang diperlakukan sebagai rute aplikasi;
+   fragment navigasi etalase seperti #menu dan #cara-pesan bukan rute halaman. */
+const hashRoute = () => window.location.hash.startsWith("#/")
+  ? window.location.hash.slice(2).trim().toLowerCase()
+  : "";
 if (hashRoute() && !pageTitles[hashRoute()]) showSystemPage(notFoundPage());
 window.addEventListener("hashchange", () => {
   const route = hashRoute();

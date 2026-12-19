@@ -68,7 +68,7 @@ docker compose up --build
 
 ## Akun demo lokal saja
 
-- Owner: `owner@tewiwi.test` / `Admin123!`
+- Owner: `owner@tewiwi.test` / `BX1ORclx-rAKBBzOoAwg9jwrYsFltpf2`
 - Admin: `admin@tewiwi.test` / `Admin123!`
 
 Kredensial ini hanya untuk database lokal baru yang dibuat dengan `npm.cmd run seed`. Jangan gunakan atau seed akun tersebut pada deployment publik. Docker mewajibkan bootstrap dengan kredensial Owner yang ditetapkan sendiri di `.env`. Pada database lokal yang sudah diamankan lewat bootstrap, gunakan `OWNER_EMAIL` dan `OWNER_PASSWORD` dari `.env`; password demo lama sudah tidak berlaku.
@@ -142,7 +142,7 @@ Format error:
 
 ## Environment
 
-Konfigurasi AI seluruhnya melalui environment variables:
+Konfigurasi AI seluruhnya melalui environment variables. Untuk memakai OpenAI langsung pada ringkasan operasional, isi `GENAI_API_KEY` dan biarkan `GENAI_API_URL` kosong; model default adalah `gpt-4o-mini` dan dapat diubah melalui `GENAI_MODEL`. Jika `GENAI_API_URL` diisi, aplikasi tetap memakai endpoint adapter kustom. Prediksi permintaan tetap menggunakan `ML_API_URL` opsional atau baseline lokal.
 
 - `ML_API_URL`, `ML_API_KEY`
 - `GENAI_API_URL`, `GENAI_API_KEY`

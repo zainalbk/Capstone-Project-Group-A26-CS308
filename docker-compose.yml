@@ -17,6 +17,7 @@ services:
       ML_API_KEY: ${ML_API_KEY:-}
       GENAI_API_URL: ${GENAI_API_URL:-}
       GENAI_API_KEY: ${GENAI_API_KEY:-}
+      GENAI_MODEL: ${GENAI_MODEL:-gpt-4o-mini}
       AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-5000}
     volumes:
       - tewiwi-data:/app/data

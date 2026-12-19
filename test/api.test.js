@@ -8,6 +8,7 @@ const bcrypt = require("bcryptjs");
 process.env.DATABASE_PATH = "./test/test.db";
 process.env.JWT_SECRET = "test-secret-with-more-than-thirty-two-characters";
 process.env.NODE_ENV = "test";
+process.env.GENAI_API_KEY = "";
 process.env.PAYMENT_PROOF_DIRECTORY = path.resolve("./test/payment-proofs");
 process.env.STOREFRONT_IMAGE_DIRECTORY = path.resolve("./test/storefront-images");
 
@@ -645,6 +646,7 @@ test("net revenue settings and local forecast are available", async () => {
   const setting = await request(app).patch("/finance/settings").set(auth).send({
     net_revenue_percentage: 82.5
   });
+
   assert.equal(setting.status, 200);
   const revenue = await request(app).get("/finance/revenue").set(auth);
   assert.equal(revenue.body.data.summary.net_revenue_percentage, 82.5);
@@ -698,6 +700,47 @@ test("net revenue settings and local forecast are available", async () => {
   });
   assert.equal(commission.status, 201);
   assert.equal(commission.body.data.total, 2700);
+});
+
+test("operational insights can call OpenAI and validates its JSON response", async () => {
+  await resetDatabase();
+  const token = await login();
+  const originalFetch = global.fetch;
+  const originalApiKey = process.env.GENAI_API_KEY;
+  const originalApiUrl = process.env.GENAI_API_URL;
+  let requestUrl;
+  let requestOptions;
+  process.env.GENAI_API_KEY = "test-openai-key";
+  process.env.GENAI_API_URL = "";
+  global.fetch = async (url, options) => {
+    requestUrl = url;
+    requestOptions = options;
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          summary: "Ada satu pesanan mendatang.",
+          recommendations: ["Periksa stok sebelum batch berikutnya."]
+        }) } }]
+      })
+    };
+  };
+
+  try {
+    const insights = await request(app).post("/ai/insights")
+      .set({ Authorization: `Bearer ${token}` })
+      .send({});
+    assert.equal(insights.status, 200);
+    assert.equal(insights.body.data.source, "ai");
+    assert.equal(insights.body.data.summary, "Ada satu pesanan mendatang.");
+    assert.deepEqual(insights.body.data.recommendations, ["Periksa stok sebelum batch berikutnya."]);
+    assert.equal(requestUrl, "https://api.openai.com/v1/chat/completions");
+    assert.equal(requestOptions.headers.Authorization, "Bearer test-openai-key");
+  } finally {
+    global.fetch = originalFetch;
+    process.env.GENAI_API_KEY = originalApiKey;
+    process.env.GENAI_API_URL = originalApiUrl;
+  }
 });
 
 test("local regression forecast learns a rising weekday demand from 12 weeks", async () => {
