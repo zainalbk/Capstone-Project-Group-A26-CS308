@@ -1,0 +1,111 @@
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://*.supabase.co data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+[[redirects]]
+  from = "/health"
+  to = "/.netlify/functions/api/health"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api-info"
+  to = "/.netlify/functions/api/api-info"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/auth"
+  to = "/.netlify/functions/api/auth"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/auth/*"
+  to = "/.netlify/functions/api/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/products"
+  to = "/.netlify/functions/api/products"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/products/*"
+  to = "/.netlify/functions/api/products/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/orders"
+  to = "/.netlify/functions/api/orders"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/orders/*"
+  to = "/.netlify/functions/api/orders/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/inventory"
+  to = "/.netlify/functions/api/inventory"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/inventory/*"
+  to = "/.netlify/functions/api/inventory/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/finance"
+  to = "/.netlify/functions/api/finance"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/finance/*"
+  to = "/.netlify/functions/api/finance/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/ai"
+  to = "/.netlify/functions/api/ai"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/ai/*"
+  to = "/.netlify/functions/api/ai/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/storefront"
+  to = "/.netlify/functions/api/storefront"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/storefront/*"
+  to = "/.netlify/functions/api/storefront/:splat"
+  status = 200
+  force = true

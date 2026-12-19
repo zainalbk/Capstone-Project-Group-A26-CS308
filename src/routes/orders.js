@@ -7,6 +7,13 @@ const multer = require("multer");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const {
+  createPaymentProofUpload,
+  isSupabaseStorageConfigured,
+  isValidPaymentProofPath,
+  readPaymentProof,
+  removePaymentProof: removeStoredPaymentProof
+} = require("../storage");
 
 const router = express.Router();
 const publicOrderRateLimit = createRateLimiter({
@@ -18,6 +25,11 @@ const publicOrderTrackingRateLimit = createRateLimiter({
   windowMs: 60 * 60 * 1000,
   max: process.env.NODE_ENV === "test" ? 1000 : 20,
   message: "Terlalu banyak pencarian pesanan dari jaringan ini. Coba lagi nanti."
+});
+const publicProofRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 1000 : 60,
+  message: "Terlalu banyak permintaan unggah bukti pembayaran. Coba lagi nanti."
 });
 const paymentProofDirectory = path.resolve(process.env.PAYMENT_PROOF_DIRECTORY || "./data/payment-proofs");
 const deliveryMethods = [
@@ -47,36 +59,58 @@ function receivePaymentProof(req, res, next) {
   });
 }
 
-async function savePaymentProof(file) {
-  if (!file) throw Object.assign(new Error("Bukti pembayaran wajib diunggah."), { status: 400 });
-  const buffer = file.buffer;
-  let extension;
-  if (file.mimetype === "image/jpeg" && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    extension = "jpg";
-  } else if (file.mimetype === "image/png" &&
-      buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-    extension = "png";
-  } else if (file.mimetype === "image/webp" &&
-      buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
-    extension = "webp";
-  } else if (file.mimetype === "application/pdf" && buffer.toString("ascii", 0, 5) === "%PDF-") {
-    extension = "pdf";
-  } else {
+function paymentProofExtension(buffer) {
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "jpg";
+  if (buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "png";
+  if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return "webp";
+  if (buffer.toString("ascii", 0, 5) === "%PDF-") return "pdf";
+  return "";
+}
+
+function validatePaymentProof(buffer, mimetype) {
+  const extension = paymentProofExtension(buffer);
+  const expectedExtension = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "application/pdf": "pdf"
+  }[mimetype];
+  if (!expectedExtension || extension !== expectedExtension) {
     throw Object.assign(new Error("Isi file tidak sesuai dengan format bukti pembayaran yang diizinkan."), { status: 400 });
   }
+  return extension;
+}
 
-  await fs.promises.mkdir(paymentProofDirectory, { recursive: true });
+async function savePaymentProof(file) {
+  if (!file) throw Object.assign(new Error("Bukti pembayaran wajib diunggah."), { status: 400 });
+  const extension = validatePaymentProof(file.buffer, file.mimetype);
   const filename = `${crypto.randomBytes(24).toString("hex")}.${extension}`;
-  await fs.promises.writeFile(path.join(paymentProofDirectory, filename), buffer, { flag: "wx" });
+  await fs.promises.mkdir(paymentProofDirectory, { recursive: true });
+  await fs.promises.writeFile(path.join(paymentProofDirectory, filename), file.buffer, { flag: "wx" });
   return filename;
 }
 
+async function receivePublicPaymentProof(file, objectPath) {
+  if (!isSupabaseStorageConfigured()) return savePaymentProof(file);
+  if (!isValidPaymentProofPath(objectPath)) {
+    throw Object.assign(new Error("Bukti pembayaran belum diunggah atau sudah kedaluwarsa."), { status: 400 });
+  }
+  const buffer = await readPaymentProof(objectPath, paymentProofDirectory);
+  if (!buffer) {
+    throw Object.assign(new Error("Bukti pembayaran tidak ditemukan. Unggah kembali berkas Anda."), { status: 400 });
+  }
+  const extension = paymentProofExtension(buffer);
+  if (buffer.length > 10 * 1024 * 1024 || !extension || !objectPath.endsWith(`.${extension}`)) {
+    throw Object.assign(new Error("Isi file tidak sesuai dengan format bukti pembayaran yang diizinkan."), { status: 400 });
+  }
+  return objectPath;
+}
+
 async function removePaymentProof(filename) {
-  if (!filename || path.basename(filename) !== filename) return;
   try {
-    await fs.promises.unlink(path.join(paymentProofDirectory, filename));
+    await removeStoredPaymentProof(filename, paymentProofDirectory);
   } catch (error) {
-    if (error.code !== "ENOENT") console.error("Could not remove payment proof:", error);
+    console.error("Could not remove payment proof:", error);
   }
 }
 
@@ -114,18 +148,22 @@ const publicOrderSchema = z.object({
   delivery_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   delivery_method: z.enum(deliveryMethods),
   notes: z.string().trim().max(1000).optional().default(""),
-  greeting_card: z.enum(["true", "false"]).optional().default("false"),
-  items: z.string().transform((value, context) => {
-    try {
-      return JSON.parse(value);
-    } catch {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Daftar menu tidak valid." });
-      return z.NEVER;
-    }
-  }).pipe(z.array(z.object({
+  items: z.union([
+    z.string().transform((value, context) => {
+      try {
+        return JSON.parse(value);
+      } catch {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: "Daftar menu tidak valid." });
+        return z.NEVER;
+      }
+    }),
+    z.array(z.object({ product_id: z.coerce.number().int().positive(), quantity: z.coerce.number().int().min(1).max(50) }))
+  ]).pipe(z.array(z.object({
     product_id: z.coerce.number().int().positive(),
     quantity: z.coerce.number().int().min(1).max(50)
-  })).min(1).max(30))
+  })).min(1).max(30)),
+  greeting_card: z.union([z.enum(["true", "false"]), z.boolean()]).optional().default("false"),
+  payment_proof_key: z.string().max(80).optional()
 });
 
 const publicOrderTrackingSchema = z.object({
@@ -143,6 +181,26 @@ function normalizeCustomerPhone(value) {
   return digits;
 }
 
+router.post("/payment-proof/upload-url", publicProofRateLimit, async (req, res, next) => {
+  try {
+    const body = z.object({
+      content_type: z.string().min(1),
+      size: z.number().int().positive()
+    }).parse(req.body);
+    res.json({
+      success: true,
+      message: "Mode unggah bukti pembayaran",
+      data: await createPaymentProofUpload(body.content_type, body.size)
+    });
+  } catch (error) {
+    if (error.name === "ZodError") {
+      error.status = 400;
+      error.message = error.issues.map((issue) => issue.message).join(" ");
+    }
+    next(error);
+  }
+});
+
 router.post("/public", publicOrderRateLimit, receivePaymentProof, async (req, res, next) => {
   let paymentProofFilename = "";
   try {
@@ -157,7 +215,7 @@ router.post("/public", publicOrderRateLimit, receivePaymentProof, async (req, re
         deliveryDate <= today || ![2, 5].includes(deliveryDate.getUTCDay())) {
       throw Object.assign(new Error("Pilih tanggal pengiriman mendatang pada hari Selasa atau Jumat."), { status: 400 });
     }
-    paymentProofFilename = await savePaymentProof(req.file);
+    paymentProofFilename = await receivePublicPaymentProof(req.file, body.payment_proof_key);
     const orderId = await transaction(async () => {
       await validateQuota(body.delivery_date, body.items);
       let totalPrice = 0;
@@ -177,7 +235,7 @@ router.post("/public", publicOrderRateLimit, receivePaymentProof, async (req, re
       const inventoryStatus = requirements.some((row) => row.shortage > 0) ? "INSUFFICIENT" : "SUFFICIENT";
       const notes = [
         body.notes,
-        body.greeting_card === "true" ? "Tambahan: kartu ucapan" : ""
+        body.greeting_card === "true" || body.greeting_card === true ? "Tambahan: kartu ucapan" : ""
       ].filter(Boolean).join("\n") || null;
       const result = await run(
         `INSERT INTO orders
@@ -272,16 +330,19 @@ router.get("/:id/payment-proof", async (req, res, next) => {
   try {
     const order = await get("SELECT payment_proof_filename FROM orders WHERE id=?", [req.params.id]);
     if (!order) return res.status(404).json({ success: false, message: "Pesanan tidak ditemukan", data: null });
-    if (!order.payment_proof_filename || path.basename(order.payment_proof_filename) !== order.payment_proof_filename) {
+    if (!order.payment_proof_filename ||
+        (isSupabaseStorageConfigured()
+          ? !isValidPaymentProofPath(order.payment_proof_filename)
+          : path.basename(order.payment_proof_filename) !== order.payment_proof_filename)) {
       return res.status(404).json({ success: false, message: "Bukti pembayaran tidak tersedia", data: null });
     }
-    const filePath = path.join(paymentProofDirectory, order.payment_proof_filename);
+    const buffer = await readPaymentProof(order.payment_proof_filename, paymentProofDirectory);
+    if (!buffer) return res.status(404).json({ success: false, message: "Bukti pembayaran tidak tersedia", data: null });
     const extension = path.extname(order.payment_proof_filename).toLowerCase();
     const contentType = { ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".pdf": "application/pdf" }[extension];
+    if (!contentType) return res.status(404).json({ success: false, message: "Bukti pembayaran tidak tersedia", data: null });
     res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
-    res.type(contentType).sendFile(filePath, (error) => {
-      if (error && !res.headersSent) next(error);
-    });
+    res.type(contentType).send(buffer);
   } catch (error) { next(error); }
 });
 

@@ -3,5 +3,7 @@ data/
 test/test.db
 test/payment-proofs/
 public/uploads/products/
+public/uploads/storefront/
+supabase-root.crt
 .env
 npm-debug.log*

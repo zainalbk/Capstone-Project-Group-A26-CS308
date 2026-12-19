@@ -10,6 +10,7 @@ const inventoryRoutes = require("./routes/inventory");
 const financeRoutes = require("./routes/finance");
 const aiRoutes = require("./routes/ai");
 const storefrontRoutes = require("./routes/storefront");
+const { getPaymentProofMode, isSupabaseStorageConfigured } = require("./storage");
 
 const app = express();
 const jwtSecret = process.env.JWT_SECRET || "";
@@ -29,9 +30,12 @@ if (process.env.TRUST_PROXY) {
 }
 app.disable("x-powered-by");
 app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : false }));
+const supabaseOrigin = process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).origin : "";
+const imageSources = ["'self'", supabaseOrigin, "data:", "blob:"].filter(Boolean).join(" ");
+const connectSources = ["'self'", supabaseOrigin].filter(Boolean).join(" ");
 app.use((req, res, next) => {
   res.set({
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src ${imageSources}; connect-src ${connectSources}; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -48,7 +52,9 @@ const noStore = (_req, res, next) => {
 };
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "..", "public")));
-app.use("/uploads/storefront", express.static(storefrontRoutes.uploadDirectory));
+if (!isSupabaseStorageConfigured()) {
+  app.use("/uploads/storefront", express.static(storefrontRoutes.uploadDirectory));
+}
 
 app.get("/api-info", (_req, res) => {
   res.json({
@@ -63,7 +69,10 @@ app.get("/api-info", (_req, res) => {
 });
 
 app.get("/health", (_req, res) => {
-  res.json({ success: true, data: { status: "ok" } });
+  res.json({
+    success: true,
+    data: { status: "ok", payment_proof_mode: getPaymentProofMode() }
+  });
 });
 
 app.use("/auth", noStore, authRoutes);
