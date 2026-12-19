@@ -14,27 +14,28 @@
     <main id="storefront" class="storefront">
       <header class="store-header">
         <a class="store-brand" href="#home" aria-label="Tewiwi Bakehouse, beranda">
-          <img src="/images/tewiwi-icon.jpeg" alt="Logo Tewiwi Bakehouse">
+          <img src="/images/tewiwi-icon.jpeg" alt="">
+          <span class="store-brand-copy"><strong>Tewiwi Bakehouse</strong><small>Artisan Sourdough · Bandung</small></span>
         </a>
         <nav class="store-nav" aria-label="Navigasi toko">
           <a href="#menu">Menu</a>
           <a href="#cara-pesan">Cara pesan</a>
-          <button id="show-login-button" class="store-login-link" type="button">Masuk operasional <span>→</span></button>
+          <a href="#lokasi">Lokasi</a>
+          <a href="/lacak.html">Lacak Pesanan</a>
+          <a class="store-whatsapp" href="https://api.whatsapp.com/send/?phone=628131451393&amp;text&amp;type=phone_number&amp;app_absent=0" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">◉</span> WhatsApp</a>
+          <button id="show-login-button" class="store-login-link" type="button">Masuk operasional</button>
+          <a class="store-order-link" href="/pesan.html">Pesan sekarang</a>
         </nav>
       </header>
 
       <section id="home" class="store-hero">
         <div class="hero-copy">
-          <p class="store-eyebrow"><span></span> ARTISAN SOURDOUGH · BANDUNG</p>
-          <h1>Roti artisan,<br><em>dibuat dengan waktu.</em></h1>
-          <p class="hero-description">Dibuat dengan 100% ragi alami dan difermentasi perlahan. Teksturnya kenyal, dengan rasa yang tetap lembut tanpa asam.</p>
+          <p class="store-eyebrow batch-eyebrow"><span aria-hidden="true">◷</span><span id="next-batch-date">Memuat jadwal batch...</span></p>
+          <h1>Roti sourdough<br>artisan dari<br>Dapur Tewiwi</h1>
+          <p class="hero-description">Dibuat dengan 100% ragi alami dan difermentasi perlahan. Teksturnya kenyal dengan rasa lembut tanpa asam, dipanggang hangat sesuai kuota tiap batch.</p>
           <div class="hero-actions">
-            <a class="store-button" href="/pesan.html">Pesan sekarang <span>↗</span></a>
-            <a class="store-text-link" href="#menu">Lihat daftar harga <span>↓</span></a>
-          </div>
-          <div class="hero-details">
-            <span><i>⌖</i> Cipta Graha, Bandung</span>
-            <span><i>◷</i> Pengiriman setiap Selasa &amp; Jumat</span>
+            <a class="store-button" href="/pesan.html"><span aria-hidden="true">▣</span> Pesan sekarang</a>
+            <a class="store-text-link" href="#menu">Lihat menu</a>
           </div>
         </div>
         <div class="hero-art" aria-label="Foto utama Tewiwi Bakehouse">
@@ -42,79 +43,137 @@
           <div class="hero-stamp">BAKED<br>WITH<br>CARE</div>
           <img id="store-hero-image" class="hero-photo hidden" alt="Foto utama Tewiwi Bakehouse">
           <span id="hero-empty-state" class="hero-empty-state">gambar kosong</span>
-          <span class="hero-sparkle sparkle-one">✳</span><span class="hero-sparkle sparkle-two">✳</span>
-          <p>slow dough, warm hearts</p>
         </div>
+      </section>
+
+      <section class="store-highlights" aria-label="Informasi toko">
+        <article class="highlight-card" id="lokasi">
+          <span class="highlight-icon" aria-hidden="true">⌖</span>
+          <div><h2>Lokasi</h2><p>Cipta Graha, Bandung</p><small>Pick-up di Komplek Cipta Graha, Jl. Cipta Graha Raya Permai No. 40A, Bandung.</small></div>
+        </article>
+        <article class="highlight-card">
+          <span class="highlight-icon" aria-hidden="true">▣</span>
+          <div><h2>Jadwal pengiriman</h2><p>Selasa &amp; Jumat</p><small>Untuk jadwal lain, hubungi kami melalui WhatsApp maksimal H-2.</small></div>
+        </article>
+        <article class="highlight-card">
+          <span class="highlight-icon" aria-hidden="true">▤</span>
+          <div><h2>Cara pesan</h2><p>Tanpa perlu daftar akun</p><small>Pilih menu, isi data, unggah bukti pembayaran, lalu tunggu konfirmasi dari tim kami.</small></div>
+        </article>
       </section>
 
       <section id="menu" class="menu-section">
         <div class="section-heading">
-          <div><p class="store-eyebrow">DARI OVEN TEWIWI</p><h2>Menu &amp; daftar harga</h2></div>
-          <p>Freshly baked, dibuat dalam batch kecil.<br>Semua harga dalam rupiah.</p>
+          <div><p class="store-eyebrow">DARI OVEN TEWIWI</p><h2>Menu Dapur Tewiwi</h2><p class="menu-subtitle">Freshly baked dalam batch kecil. Pilih roti favoritmu dan pesan sebelum kuota batch terpenuhi.</p></div>
+          <span id="next-batch-status" class="batch-status" aria-live="polite">Memuat kuota batch...</span>
         </div>
         <div id="store-menu-products" class="product-grid" aria-live="polite">
-          <p class="menu-loading">Memuat menu...</p>
+          <div class="store-menu-skeleton" aria-label="Memuat menu">
+            <span></span><span></span><span></span>
+          </div>
         </div>
       </section>
 
-      <section id="cara-pesan" class="order-banner">
-        <div><p class="store-eyebrow">PESANAN &amp; PENGIRIMAN</p><h2>Sudah menemukan favoritmu?</h2><p>Pilih menu, isi detail pesanan, dan unggah bukti pembayaran lewat formulir kami. Pengiriman setiap Selasa dan Jumat; untuk jadwal lain, hubungi WhatsApp maksimal H-2.</p><p class="order-note">Pick-up: Komplek Cipta Graha, Jl. Cipta Graha Raya Permai No. 40A, Bandung. Soft sourdough tahan &lt;24 jam di suhu ruang / 2 hari di kulkas; country bread tahan 30 hari di freezer.</p></div>
+      <section id="cara-pesan" class="how-to-order">
+        <div class="section-heading how-to-heading">
+          <div><p class="store-eyebrow">MUDAH DAN PRAKTIS</p><h2>Cara pesan</h2><p class="menu-subtitle">Pemesanan langsung tanpa perlu daftar akun, cukup tiga langkah singkat.</p></div>
+        </div>
+        <div class="order-steps">
+          <article class="order-step"><span class="step-icon" aria-hidden="true">▣</span><div><h3>1. Pilih menu</h3><p>Pilih roti sourdough, brownies, atau paket favorit sesuai ketersediaan batch.</p></div></article>
+          <article class="order-step"><span class="step-icon" aria-hidden="true">▧</span><div><h3>2. Isi data &amp; unggah bukti bayar</h3><p>Masukkan nama, nomor WhatsApp, alamat pengiriman, dan bukti transfer pembayaran.</p></div></article>
+          <article class="order-step"><span class="step-icon" aria-hidden="true">◷</span><div><h3>3. Tunggu konfirmasi</h3><p>Tim Tewiwi akan memverifikasi pembayaran dan mengirim kabar pesanan melalui WhatsApp.</p></div></article>
+        </div>
+      </section>
+
+      <section class="order-banner">
+        <div><p class="store-eyebrow">PESANAN &amp; PENGIRIMAN</p><h2>Sudah menemukan favoritmu?</h2><p>Pilih menu, isi detail pesanan, dan unggah bukti pembayaran lewat formulir kami. Pengiriman setiap Selasa dan Jumat.</p><p class="order-note">Soft sourdough tahan &lt;24 jam di suhu ruang atau 2 hari di kulkas. Country bread tahan 30 hari di freezer.</p></div>
         <a class="store-button" href="/pesan.html">Isi formulir pemesanan <span>→</span></a>
       </section>
       <footer class="store-footer">
-        <span>Artisan sourdough bakery</span>
-        <span>Butuh bantuan? <a href="https://api.whatsapp.com/send/?phone=628131451393&amp;text&amp;type=phone_number&amp;app_absent=0" target="_blank" rel="noopener noreferrer">Hubungi WhatsApp ↗</a></span>
+        <div class="footer-brand"><img src="/images/tewiwi-icon.jpeg" alt=""><span><strong>Tewiwi Bakehouse</strong><small>Artisan Sourdough Bakery, Bandung</small></span></div>
+        <span>Pick-up: Komplek Cipta Graha, Bandung<br>Butuh bantuan? <a href="https://api.whatsapp.com/send/?phone=628131451393&amp;text&amp;type=phone_number&amp;app_absent=0" target="_blank" rel="noopener noreferrer">Hubungi WhatsApp ↗</a></span>
+        <button id="footer-show-login" class="footer-login-link" type="button">Masuk operasional</button>
       </footer>
     </main>
 
     <section id="login-screen" class="login-screen hidden">
+      <svg class="login-wheat login-wheat-top" viewBox="0 0 120 340" fill="none" aria-hidden="true">
+        <path d="M22 329C39 235 59 141 88 12" />
+        <path d="M61 183C40 180 28 165 29 147C48 149 62 162 65 178Z" />
+        <path d="M65 177C83 168 95 153 94 136C76 142 66 157 65 177Z" />
+        <path d="M69 149C50 144 41 129 44 112C61 116 72 130 72 145Z" />
+        <path d="M72 144C89 134 99 118 96 102C80 109 72 124 72 144Z" />
+        <path d="M77 112C60 106 53 91 58 76C73 83 81 96 79 109Z" />
+        <path d="M79 108C95 97 102 81 97 66C83 75 78 90 79 108Z" />
+        <path d="M83 76C69 68 65 54 72 40C84 49 89 62 85 74Z" />
+        <path d="M85 74C99 63 103 48 97 35C86 44 82 58 85 74Z" />
+      </svg>
+      <svg class="login-wheat login-wheat-bottom" viewBox="0 0 120 340" fill="none" aria-hidden="true">
+        <path d="M22 329C39 235 59 141 88 12" />
+        <path d="M61 183C40 180 28 165 29 147C48 149 62 162 65 178Z" />
+        <path d="M65 177C83 168 95 153 94 136C76 142 66 157 65 177Z" />
+        <path d="M69 149C50 144 41 129 44 112C61 116 72 130 72 145Z" />
+        <path d="M72 144C89 134 99 118 96 102C80 109 72 124 72 144Z" />
+        <path d="M77 112C60 106 53 91 58 76C73 83 81 96 79 109Z" />
+        <path d="M79 108C95 97 102 81 97 66C83 75 78 90 79 108Z" />
+        <path d="M83 76C69 68 65 54 72 40C84 49 89 62 85 74Z" />
+        <path d="M85 74C99 63 103 48 97 35C86 44 82 58 85 74Z" />
+      </svg>
       <div class="login-card">
-        <img class="login-brand-logo" src="/images/tewiwi-icon.jpeg" alt="Logo Tewiwi Bakehouse">
-        <h1>Selamat datang<br>kembali.</h1>
-        <p class="muted">Masuk untuk mengelola operasional bakehouse.</p>
+        <div class="login-brand">
+          <img class="login-brand-logo" src="/images/tewiwi-icon.jpeg" alt="">
+          <strong>Tewiwi Bakehouse</strong>
+        </div>
+        <h1>Masuk Operasional</h1>
+        <p class="login-subtitle">Kelola pesanan, stok bahan, dan jadwal pengiriman Tewiwi Bakehouse.</p>
         <form id="login-form" class="stack-form" autocomplete="off">
-          <label>Email<input name="email" type="email" autocomplete="off" required></label>
-          <label>Password<input name="password" type="password" autocomplete="off" required></label>
-          <button class="button button-dark" type="submit">Masuk ke dashboard <span>→</span></button>
+          <label>Email<input name="email" type="email" autocomplete="off" required placeholder="Masukkan email akun"></label>
+          <label>Password
+            <span class="password-input-wrap">
+              <input name="password" type="password" autocomplete="off" required placeholder="Masukkan password">
+              <button id="toggle-password" class="password-toggle" type="button" aria-label="Tampilkan password" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /><path class="password-eye-slash" d="m4 4 16 16" /></svg>
+              </button>
+            </span>
+          </label>
+          <button class="button button-dark login-submit" type="submit"><span aria-hidden="true">⇥</span> Masuk</button>
           <p id="login-error" class="form-error" aria-live="polite"></p>
         </form>
-        <p class="login-hint">Gunakan password akun yang telah Anda atur. Password demo hanya berlaku untuk database lokal yang dibuat dengan seed.</p>
-        <button id="back-to-store" class="back-to-store" type="button">← Kembali ke toko</button>
-      </div>
-      <div class="login-art">
-        <div class="art-caption"><span>BAKED SLOW,</span><br><span>SHARED WARM.</span></div>
-        <div class="bread-illustration" aria-hidden="true">
-          <div class="loaf loaf-one"><i></i><i></i><i></i></div>
-          <div class="loaf loaf-two"><i></i><i></i></div>
-          <div class="crumb crumb-one"></div><div class="crumb crumb-two"></div><div class="crumb crumb-three"></div>
-        </div>
-        <p class="art-note">Dibuat dengan waktu, disajikan dengan hati.</p>
+        <button id="back-to-store" class="back-to-store" type="button">← Kembali ke Etalase</button>
       </div>
     </section>
 
     <div id="app-shell" class="app-shell hidden">
-      <aside class="sidebar">
+      <aside id="sidebar" class="sidebar">
         <a class="brand" href="#" data-page="dashboard">
           <img class="sidebar-brand-logo" src="/images/tewiwi-icon.jpeg" alt="Logo Tewiwi Bakehouse">
+          <span class="sidebar-brand-copy"><strong>Tewiwi Bakehouse</strong><small>Operasional Dapur</small><span id="sidebar-role-tag" class="sidebar-role-tag">Mode Owner</span></span>
         </a>
         <p class="nav-caption">MENU UTAMA</p>
         <nav class="navigation" aria-label="Navigasi utama">
           <button class="nav-link active" data-page="dashboard"><span class="nav-icon">⌂</span> Ringkasan</button>
-          <button class="nav-link" data-page="orders"><span class="nav-icon">▤</span> Pesanan</button>
+          <button class="nav-link" data-page="orders"><span class="nav-icon">▤</span> Pesanan<span id="nav-orders-count" class="nav-count hidden"></span></button>
           <button class="nav-link" data-page="products"><span class="nav-icon">◈</span> Menu</button>
-          <button class="nav-link" data-page="inventory"><span class="nav-icon">▦</span> Bahan baku</button>
+          <button class="nav-link" data-page="inventory"><span class="nav-icon">▦</span> Bahan Baku</button>
           <button class="nav-link" data-page="finance"><span class="nav-icon">↗</span> Keuangan</button>
         </nav>
         <div class="sidebar-bottom">
           <div class="sidebar-note"><span class="note-dot"></span><span><strong>Sistem aktif</strong><small>Data tersinkron</small></span></div>
+          <button id="sidebar-storefront" class="sidebar-storefront" type="button">▦ <span>Etalase Toko</span></button>
           <button id="logout-button" class="logout-button">↪ <span>Keluar</span></button>
         </div>
       </aside>
+      <button id="sidebar-overlay" class="sidebar-overlay" type="button" aria-label="Tutup menu"></button>
 
       <main class="main-content">
         <header class="topbar">
-          <div class="breadcrumb"><strong id="page-label">Ringkasan</strong></div>
-          <div class="topbar-right"><span id="today-label" class="today-label"></span><span class="avatar" id="user-avatar">T</span><span id="user-name" class="user-name">Owner</span></div>
+          <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-label="Buka menu navigasi" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <button id="orders-back-button" class="orders-back-button hidden" type="button" aria-label="Kembali ke daftar pesanan">←</button>
+          <div class="breadcrumb"><div class="breadcrumb-title"><strong id="page-label">Ringkasan</strong><span id="order-page-status" class="hidden"></span><span id="order-inventory-badge" class="hidden">Stok kurang</span></div><small id="page-description">Pantau performa penjualan, pesanan terbaru, dan kesiapan stok dapur.</small></div>
+          <div class="topbar-right">
+            <span id="today-label" class="today-label"><span class="desktop-date"></span><span class="mobile-date"></span></span>
+            <span class="user-chip"><span class="avatar" id="user-avatar">T</span><span id="user-name" class="user-name">Owner</span><small id="user-role">Owner</small></span>
+            <button id="topbar-logout-button" class="topbar-logout-button" type="button">↪ Keluar</button>
+          </div>
         </header>
         <section id="page-content" class="page-content"></section>
       </main>
@@ -125,7 +184,8 @@
         <div id="payment-proof-content" class="proof-modal-content"></div>
       </div>
     </div>
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="toast" class="toast-stack" role="status" aria-live="polite"></div>
+    <script src="/system-status.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>
