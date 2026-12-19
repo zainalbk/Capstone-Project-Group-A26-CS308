@@ -69,7 +69,7 @@ router.post("/users", authenticate, async (req, res, next) => {
     });
   } catch (error) {
     if (error.name === "ZodError") error.status = 400;
-    if (error.code === "SQLITE_CONSTRAINT") error.status = 409;
+    if (error.code === "SQLITE_CONSTRAINT" || error.code === "23505") error.status = 409;
     next(error);
   }
 });

@@ -6,6 +6,9 @@ const request = require("supertest");
 const bcrypt = require("bcryptjs");
 
 process.env.DATABASE_PATH = "./test/test.db";
+process.env.DATABASE_URL = "";
+process.env.SUPABASE_URL = "";
+process.env.SUPABASE_SERVICE_ROLE_KEY = "";
 process.env.JWT_SECRET = "test-secret-with-more-than-thirty-two-characters";
 process.env.NODE_ENV = "test";
 process.env.GEMINI_API_KEY = "";
@@ -15,6 +18,46 @@ process.env.STOREFRONT_IMAGE_DIRECTORY = path.resolve("./test/storefront-images"
 
 const dbModule = require("../src/db");
 const app = require("../src/app");
+const { handler: netlifyHandler } = require("../netlify/functions/api");
+
+test("Postgres adapter translates placeholders and SQLite-only expressions", () => {
+  assert.equal(
+    dbModule.postgresQuery("SELECT * FROM orders WHERE id=? AND status=?"),
+    "SELECT * FROM orders WHERE id=$1 AND status=$2"
+  );
+  assert.equal(
+    dbModule.postgresQuery("SELECT date('now','+7 hours'),CAST(strftime('%w',o.delivery_date) AS INTEGER)"),
+    "SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')::date,EXTRACT(DOW FROM o.delivery_date::date)::integer"
+  );
+  assert.equal(
+    dbModule.postgresQuery("INSERT OR IGNORE INTO sales_records (order_id) VALUES (?)"),
+    "INSERT INTO sales_records (order_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id"
+  );
+});
+
+test("Postgres connection configuration preserves TLS verification over URL sslmode", () => {
+  const { getPostgresSslConfig, secureConnectionString } = require("../src/postgres-config");
+  const connectionString = secureConnectionString(
+    "postgresql://demo:password@db.example.test:6543/postgres?sslmode=require&application_name=tewiwi"
+  );
+  const parsed = new URL(connectionString);
+  assert.equal(parsed.searchParams.has("sslmode"), false);
+  assert.equal(parsed.searchParams.get("application_name"), "tewiwi");
+
+  const previousCa = process.env.DATABASE_SSL_CA_BASE64;
+  const previousCaFile = process.env.DATABASE_SSL_CA_FILE;
+  const certificate = "-----BEGIN CERTIFICATE-----\nZGVtby1jZXJ0\n-----END CERTIFICATE-----";
+  process.env.DATABASE_SSL_CA_BASE64 = Buffer.from(certificate).toString("base64");
+  delete process.env.DATABASE_SSL_CA_FILE;
+  try {
+    assert.deepEqual(getPostgresSslConfig(), { rejectUnauthorized: true, ca: certificate });
+  } finally {
+    if (previousCa === undefined) delete process.env.DATABASE_SSL_CA_BASE64;
+    else process.env.DATABASE_SSL_CA_BASE64 = previousCa;
+    if (previousCaFile === undefined) delete process.env.DATABASE_SSL_CA_FILE;
+    else process.env.DATABASE_SSL_CA_FILE = previousCaFile;
+  }
+});
 
 async function resetDatabase() {
   const schema = fs.readFileSync(path.resolve("./src/database/schema.sql"), "utf8");
@@ -79,6 +122,24 @@ async function login() {
   return response.body.data.token;
 }
 
+test("Netlify function parses Fetch API request bodies", async () => {
+  await resetDatabase();
+  const response = await netlifyHandler(new Request(
+    "https://tewiwi.test/.netlify/functions/api/auth/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "owner@test.local", password: "Password123!" })
+    }
+  ), { ip: "127.0.0.1" });
+
+  const responseBody = await response.text();
+  assert.equal(response.status, 200, responseBody);
+  const result = JSON.parse(responseBody);
+  assert.equal(result.success, true);
+  assert.equal(result.data.user.email, "owner@test.local");
+});
+
 test("health and authentication protect the API", async () => {
   await resetDatabase();
   const root = await request(app).get("/");
@@ -102,6 +163,14 @@ test("health and authentication protect the API", async () => {
   assert.match(orderPage.text, /payment_proof/);
   const health = await request(app).get("/health");
   assert.equal(health.status, 200);
+  assert.equal(health.body.data.payment_proof_mode, "multipart");
+  const proofUploadMode = await request(app).post("/orders/payment-proof/upload-url")
+    .send({ content_type: "image/png", size: 128 });
+  assert.equal(proofUploadMode.status, 200);
+  assert.equal(proofUploadMode.body.data.mode, "multipart");
+  const invalidProofUpload = await request(app).post("/orders/payment-proof/upload-url")
+    .send({ content_type: "text/plain", size: 128 });
+  assert.equal(invalidProofUpload.status, 400);
   const protectedResponse = await request(app).get("/products");
   assert.equal(protectedResponse.status, 401);
   const badLogin = await request(app).post("/auth/login").send({

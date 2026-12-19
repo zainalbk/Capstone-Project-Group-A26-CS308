@@ -5,7 +5,8 @@ Prototype backend untuk manajemen pesanan, kuota pengiriman, stok bahan baku, re
 ## Teknologi
 
 - Node.js dan Express
-- SQLite
+- SQLite untuk lokal dan pengujian; PostgreSQL untuk Netlify
+- Supabase Storage untuk gambar publik dan bukti pembayaran privat
 - JWT dan bcrypt
 - Zod untuk validasi request
 - Frontend responsif vanilla HTML/CSS/JavaScript yang disajikan oleh Express
@@ -65,6 +66,42 @@ Copy-Item .env.example .env
 # Isi JWT_SECRET, OWNER_EMAIL, dan OWNER_PASSWORD dengan nilai unik sebelum deploy.
 docker compose up --build
 ```
+
+## Netlify Functions dan Supabase
+
+Aplikasi dapat dijalankan sebagai situs statis Netlify dengan API Express di Netlify Functions. Database Netlify harus memakai Supabase Postgres; SQLite lokal tidak persisten di lingkungan Functions.
+
+1. Buat project Supabase baru untuk demo. Dari **Database → Connect**, salin connection string pooler Postgres dan gunakan sebagai `DATABASE_URL`.
+2. Buat dua bucket Storage:
+   - `public-images`: **public**, batas ukuran 2 MB, tipe JPG/JPEG, PNG, dan WebP.
+   - `payment-proofs`: **private**, batas ukuran 10 MB, tipe JPG/JPEG, PNG, WebP, dan PDF.
+
+   Jangan buat policy yang memberi akses publik ke `payment-proofs`. Unggah gambar katalog melalui service backend; bukti pembayaran diunggah memakai URL bertanda tangan dan hanya dapat dibaca staf yang terautentikasi.
+3. Unduh root certificate dari **Database Settings → SSL Configuration → Download Certificate** dan simpan sebagai `supabase-root.crt` di root proyek. Siapkan `.env` lokal dengan `DATABASE_URL`, `DATABASE_SSL_CA_FILE=supabase-root.crt`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `OWNER_EMAIL`, dan `OWNER_PASSWORD`. `OWNER_PASSWORD` harus unik dan minimal 16 karakter. Jangan commit atau membagikan file `.env` maupun file sertifikat lokal.
+4. Jalankan migrasi dan buat akun Owner satu kali:
+
+   ```powershell
+   npm.cmd run migrate:postgres
+   npm.cmd run bootstrap:owner
+   ```
+
+   Perintah ini memakai database Supabase yang ditunjuk `DATABASE_URL`. Jangan jalankan seed demo pada database publik.
+5. Commit dan push perubahan ke branch GitHub yang dipilih Netlify. Pengaturan build:
+   - Base directory: kosong
+   - Build command: kosong
+   - Publish directory: `public`
+   - Functions directory: `netlify/functions`
+6. Di **Netlify → Site configuration → Environment variables**, tambahkan:
+   - `DATABASE_URL`: connection string pooler Supabase
+   - `DATABASE_SSL_CA_BASE64`: sertifikat root Supabase dalam satu baris Base64. Buat nilainya dari PowerShell dengan `[Convert]::ToBase64String([IO.File]::ReadAllBytes(".\supabase-root.crt"))`.
+   - `SUPABASE_URL`: project URL Supabase
+   - `SUPABASE_SERVICE_ROLE_KEY`: service-role key Supabase (**rahasia; hanya backend**)
+   - `JWT_SECRET`: nilai acak minimal 32 byte
+   - `CORS_ORIGIN`: URL situs Netlify, misalnya `https://nama-situs.netlify.app`
+   - `GEMINI_API_KEY`: opsional, jika ringkasan operasional AI akan memakai Gemini
+7. Deploy ulang. Uji `https://nama-situs.netlify.app/health`; respons harus menyatakan `status: "ok"` dan `payment_proof_mode: "signed-upload"`. Kemudian uji login dashboard, menu, unggah gambar, unggah bukti pembayaran, dan pelacakan pesanan sebelum membagikan situs demo.
+
+`netlify.toml` sudah menetapkan publish directory, Functions directory, dan rewrite endpoint API. Jangan impor `.env` ke Netlify; masukkan variabel yang diperlukan satu per satu dan jangan pernah menaruh service-role key di frontend.
 
 ## Akun demo lokal saja
 

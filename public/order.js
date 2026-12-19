@@ -574,15 +574,50 @@ orderForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  const payload = new FormData(orderForm);
-  payload.set("greeting_card", greetingCheckbox.checked ? "true" : "false");
-  payload.set("notes", combinedNotes);
-  payload.delete("greeting_message");
-  payload.set("items", JSON.stringify(selectedItems()));
   setSubmitting(true);
 
   try {
-    const data = await api("/orders/public", { method: "POST", body: payload });
+    const proof = proofInput.files[0];
+    const health = await api("/health");
+    let data;
+    if (health.payment_proof_mode === "signed-upload") {
+      const upload = await api("/orders/payment-proof/upload-url", {
+        method: "POST",
+        body: { content_type: proof.type, size: proof.size }
+      });
+      if (upload.mode !== "signed-upload" || !upload.upload_url || !upload.object_path) {
+        throw new Error("Server belum siap menerima unggahan bukti pembayaran.");
+      }
+      const uploadResponse = await fetch(upload.upload_url, {
+        method: "PUT",
+        headers: { "Content-Type": proof.type },
+        body: proof
+      });
+      if (!uploadResponse.ok) {
+        throw new Error("Bukti pembayaran gagal diunggah ke penyimpanan. Silakan coba lagi.");
+      }
+      data = await api("/orders/public", {
+        method: "POST",
+        body: {
+          customer_name: orderForm.elements.namedItem("customer_name").value.trim(),
+          customer_phone: orderForm.elements.namedItem("customer_phone").value.trim(),
+          delivery_address: addressInput.value.trim(),
+          delivery_date: dateSelect.value,
+          delivery_method: methodSelect.value,
+          notes: combinedNotes,
+          greeting_card: greetingCheckbox.checked,
+          items: selectedItems(),
+          payment_proof_key: upload.object_path
+        }
+      });
+    } else {
+      const payload = new FormData(orderForm);
+      payload.set("greeting_card", greetingCheckbox.checked ? "true" : "false");
+      payload.set("notes", combinedNotes);
+      payload.delete("greeting_message");
+      payload.set("items", JSON.stringify(selectedItems()));
+      data = await api("/orders/public", { method: "POST", body: payload });
+    }
     submitted = true;
     dirty = false;
     showOrderSuccess(data.order_id);

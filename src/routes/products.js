@@ -3,9 +3,8 @@ const { z } = require("zod");
 const { all, get, run } = require("../db");
 const { authenticate, authorize } = require("../middleware/auth");
 const multer = require("multer");
-const crypto = require("crypto");
-const fs = require("fs");
 const path = require("path");
+const { removePublicImage, savePublicImage } = require("../storage");
 
 const router = express.Router();
 const uploadDirectory = path.join(__dirname, "..", "..", "public", "uploads", "products");
@@ -32,42 +31,19 @@ function receiveProductImage(req, res, next) {
 
 async function saveProductImage(file) {
   if (!file) return "";
-  const buffer = file.buffer;
-  let extension;
-  if (file.mimetype === "image/jpeg" && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    extension = "jpg";
-  } else if (file.mimetype === "image/png" &&
-      buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-    extension = "png";
-  } else if (file.mimetype === "image/webp" &&
-      buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
-    extension = "webp";
-  } else {
-    throw Object.assign(new Error("Isi file tidak sesuai dengan format gambar yang diizinkan."), { status: 400 });
-  }
-
-  await fs.promises.mkdir(uploadDirectory, { recursive: true });
-  const filename = `${crypto.randomBytes(16).toString("hex")}.${extension}`;
-  await fs.promises.writeFile(path.join(uploadDirectory, filename), buffer, { flag: "wx" });
-  return `/uploads/products/${filename}`;
-}
-
-function storedImagePath(imageUrl) {
-  const prefix = "/uploads/products/";
-  if (!imageUrl || !imageUrl.startsWith(prefix)) return null;
-  const filename = imageUrl.slice(prefix.length);
-  if (!filename || path.basename(filename) !== filename) return null;
-  return path.join(uploadDirectory, filename);
+  return savePublicImage(file, {
+    folder: "products",
+    localDirectory: uploadDirectory,
+    localUrlPrefix: "/uploads/products/"
+  });
 }
 
 async function removeStoredImage(imageUrl) {
-  const imagePath = storedImagePath(imageUrl);
-  if (!imagePath) return;
-  try {
-    await fs.promises.unlink(imagePath);
-  } catch (error) {
-    if (error.code !== "ENOENT") console.error("Could not remove product image:", error);
-  }
+  await removePublicImage(imageUrl, {
+    folder: "products",
+    localDirectory: uploadDirectory,
+    localUrlPrefix: "/uploads/products/"
+  });
 }
 
 const productSchema = z.object({
