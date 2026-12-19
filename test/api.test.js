@@ -38,6 +38,9 @@ async function resetDatabase() {
   if (!orderColumns.has("payment_proof_filename")) {
     dbModule.db.exec("ALTER TABLE orders ADD COLUMN payment_proof_filename TEXT");
   }
+  if (!orderColumns.has("cancellation_reason")) {
+    dbModule.db.exec("ALTER TABLE orders ADD COLUMN cancellation_reason TEXT");
+  }
   dbModule.db.exec("PRAGMA foreign_keys=OFF");
   for (const table of ["sales_records","commissions","employees","stock_movements","order_items","orders","recipes","ingredients","products","users"]) {
     dbModule.db.exec(`DELETE FROM ${table}`);
@@ -104,6 +107,37 @@ test("health and authentication protect the API", async () => {
     password: "wrong"
   });
   assert.equal(badLogin.status, 401);
+});
+
+test("staff orders retain contact details and cancellation reason", async () => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  const orderDate = new Date().toISOString().slice(0, 10);
+  const deliveryDate = new Date();
+  deliveryDate.setUTCHours(0, 0, 0, 0);
+  do {
+    deliveryDate.setUTCDate(deliveryDate.getUTCDate() + 1);
+  } while (![2, 5].includes(deliveryDate.getUTCDay()));
+  const order = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan Manual",
+    customer_phone: "0812-3456-7890",
+    delivery_address: "Jl. Contoh No. 10",
+    order_date: orderDate,
+    delivery_date: deliveryDate.toISOString().slice(0, 10),
+    delivery_method: "Kurir Internal",
+    items: [{ product_id: 1, quantity: 1 }]
+  });
+  assert.equal(order.status, 201);
+  const cancelled = await request(app).patch(`/orders/${order.body.data.order_id}/status`).set(auth).send({
+    status: "cancelled",
+    cancellation_reason: "Pelanggan membatalkan sebelum produksi"
+  });
+  assert.equal(cancelled.status, 200);
+  const detail = await request(app).get(`/orders/${order.body.data.order_id}`).set(auth);
+  assert.equal(detail.body.data.customer_phone, "0812-3456-7890");
+  assert.equal(detail.body.data.delivery_address, "Jl. Contoh No. 10");
+  assert.equal(detail.body.data.cancellation_reason, "Pelanggan membatalkan sebelum produksi");
 });
 
 test("logout revokes the existing JWT and rate limiting blocks repeated requests", async () => {
@@ -203,6 +237,38 @@ test("public customer orders calculate prices and protect uploaded payment proof
   assert.match(order.payment_proof_filename, /^[a-f0-9]{48}\.png$/);
   t.after(() => fs.promises.unlink(path.join(process.env.PAYMENT_PROOF_DIRECTORY, order.payment_proof_filename)).catch(() => {}));
 
+  const trackedOrder = await request(app).post("/orders/public/track").send({
+    order_number: `#TW-${String(orderId).padStart(4, "0")}`,
+    customer_phone: "0812-3456-789"
+  });
+  assert.equal(trackedOrder.status, 200);
+  assert.equal(trackedOrder.body.data.id, orderId);
+  assert.equal(trackedOrder.body.data.status, "pending");
+  assert.equal(trackedOrder.body.data.total_price, order.total_price);
+  assert.equal(trackedOrder.body.data.items[0].quantity, 2);
+  assert.equal(Object.hasOwn(trackedOrder.body.data, "customer_phone"), false);
+  assert.equal(Object.hasOwn(trackedOrder.body.data, "customer_name"), false);
+  assert.equal(Object.hasOwn(trackedOrder.body.data, "delivery_address"), false);
+  assert.equal(Object.hasOwn(trackedOrder.body.data, "notes"), false);
+  assert.equal(Object.hasOwn(trackedOrder.body.data, "payment_proof_filename"), false);
+
+  const invalidTrackingRequest = await request(app).post("/orders/public/track").send({
+    order_number: "not-an-order",
+    customer_phone: "not-a-phone"
+  });
+  const mismatchedPhone = await request(app).post("/orders/public/track").send({
+    order_number: `TW-${String(orderId).padStart(4, "0")}`,
+    customer_phone: "0812-0000-000"
+  });
+  const unknownOrder = await request(app).post("/orders/public/track").send({
+    order_number: "TW-999999999",
+    customer_phone: "0812-3456-789"
+  });
+  assert.equal(invalidTrackingRequest.status, 400);
+  assert.equal(mismatchedPhone.status, 404);
+  assert.equal(unknownOrder.status, 404);
+  assert.equal(mismatchedPhone.body.message, unknownOrder.body.message);
+
   const unauthorizedProof = await request(app).get(`/orders/${orderId}/payment-proof`);
   assert.equal(unauthorizedProof.status, 401);
   const proof = await request(app).get(`/orders/${orderId}/payment-proof`).set(auth);
@@ -281,6 +347,53 @@ test("public menu reflects product edits and safely accepts uploaded product ima
     .field("quota_limit", "1")
     .attach("image", Buffer.from("<svg></svg>"), { filename: "unsafe.svg", contentType: "image/svg+xml" });
   assert.equal(rejected.status, 400);
+});
+
+test("public product availability reports remaining quota for a future delivery date", async () => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  const deliveryDate = new Date();
+  deliveryDate.setUTCHours(0, 0, 0, 0);
+  do {
+    deliveryDate.setUTCDate(deliveryDate.getUTCDate() + 1);
+  } while (![2, 5].includes(deliveryDate.getUTCDay()));
+  const deliveryDateValue = deliveryDate.toISOString().slice(0, 10);
+  const orderDate = new Date().toISOString().slice(0, 10);
+  const product = await dbModule.get("SELECT id FROM products WHERE name='Rustic'");
+
+  const confirmedOrder = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan",
+    order_date: orderDate,
+    delivery_date: deliveryDateValue,
+    delivery_method: "Delivery",
+    status: "confirmed",
+    items: [{ product_id: product.id, quantity: 1 }]
+  });
+  assert.equal(confirmedOrder.status, 201);
+
+  const pendingOrder = await request(app).post("/orders").set(auth).send({
+    customer_name: "Pelanggan lain",
+    order_date: orderDate,
+    delivery_date: deliveryDateValue,
+    delivery_method: "Delivery",
+    status: "pending",
+    items: [{ product_id: product.id, quantity: 1 }]
+  });
+  assert.equal(pendingOrder.status, 201);
+
+  const availability = await request(app)
+    .get(`/products/public/availability?delivery_date=${deliveryDateValue}`);
+  assert.equal(availability.status, 200);
+  assert.equal(availability.body.data.delivery_date, deliveryDateValue);
+  assert.equal(
+    availability.body.data.products.find((item) => item.id === product.id).remaining_quota,
+    1
+  );
+
+  const invalidDate = await request(app)
+    .get(`/products/public/availability?delivery_date=${orderDate}`);
+  assert.equal(invalidDate.status, 400);
 });
 
 test("storefront hero image is replaceable by staff and shown publicly", async (t) => {
@@ -545,10 +658,12 @@ test("net revenue settings and local forecast are available", async () => {
   assert.equal(forecast.body.data.delivery_date, "2026-12-15");
   assert.equal(forecast.body.data.method, "weekday_linear_trend");
   assert.equal(forecast.body.data.history_available, false);
+  assert.equal(forecast.body.data.source, "baseline");
   assert.equal(forecast.body.data.predictions.length, 3);
   process.env.GENAI_API_URL = "";
   const insights = await request(app).post("/ai/insights").set(auth).send({});
   assert.equal(insights.status, 200);
+  assert.equal(insights.body.data.source, "fallback");
   assert.match(insights.body.data.summary, /pesanan mendatang/);
 
   const createdEmployee = await request(app).post("/finance/employees").set(auth).send({
