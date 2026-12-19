@@ -88,6 +88,48 @@ router.get("/public", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.get("/public/availability", async (req, res, next) => {
+  try {
+    const { delivery_date: deliveryDate } = z.object({
+      delivery_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+    }).parse(req.query);
+    const date = new Date(`${deliveryDate}T00:00:00.000Z`);
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== deliveryDate ||
+        date <= today || ![2, 5].includes(date.getUTCDay())) {
+      throw Object.assign(new Error("Pilih tanggal pengiriman mendatang pada hari Selasa atau Jumat."), { status: 400 });
+    }
+
+    const products = await all(
+      `SELECT p.id,p.name,p.category,p.description,p.image_url,p.selling_price,
+              CASE
+                WHEN p.quota_limit-COALESCE(booked.quantity,0) < 0 THEN 0
+                ELSE p.quota_limit-COALESCE(booked.quantity,0)
+              END AS remaining_quota
+       FROM products p
+       LEFT JOIN (
+         SELECT oi.product_id,SUM(oi.quantity) AS quantity
+         FROM orders o
+         JOIN order_items oi ON oi.order_id=o.id
+         WHERE o.delivery_date=? AND o.status IN ('confirmed','completed')
+         GROUP BY oi.product_id
+       ) booked ON booked.product_id=p.id
+       WHERE p.status='ACTIVE'
+       ORDER BY p.name`,
+      [deliveryDate]
+    );
+    res.json({
+      success: true,
+      message: "Ketersediaan menu untuk batch pengiriman",
+      data: { delivery_date: deliveryDate, products }
+    });
+  } catch (error) {
+    if (error.name === "ZodError") error.status = 400;
+    next(error);
+  }
+});
+
 router.use(authenticate);
 
 router.get("/", async (_req, res, next) => {

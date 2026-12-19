@@ -121,7 +121,11 @@ router.post("/predictions", async (req, res, next) => {
     const payload = { delivery_date: deliveryDate, products: body.products || null };
     const response = await callAi(process.env.ML_API_URL, process.env.ML_API_KEY, payload);
     if (response) {
-      return res.json({ success: true, message: "Prediksi penjualan diterima dari layanan ML", data: response });
+      return res.json({
+        success: true,
+        message: "Prediksi penjualan diterima dari layanan ML",
+        data: { ...response, source: "ai" }
+      });
     }
 
     const targetWeekday = new Date(`${deliveryDate}T00:00:00Z`).getUTCDay();
@@ -143,7 +147,7 @@ router.post("/predictions", async (req, res, next) => {
     res.json({
       success: true,
       message: "Prediksi baseline statistik dari histori lokal",
-      data: forecastFromHistory(selectedProducts, history, deliveryDate)
+      data: { ...forecastFromHistory(selectedProducts, history, deliveryDate), source: "baseline" }
     });
   } catch (error) {
     if (error.name === "ZodError") error.status = 400;
@@ -198,12 +202,13 @@ router.post("/insights", async (req, res, next) => {
         success: true,
         message: "Fallback rekomendasi operasional",
         data: {
+          source: "fallback",
           summary: `${upcomingCount} pesanan mendatang, omzet tercatat ${Number(sales.total).toLocaleString("id-ID")} rupiah, dan ${lowStock.length} bahan di bawah batas minimum.`,
           recommendations
         }
       });
     }
-    res.json({ success: true, message: "Insight operasional diterima", data: response });
+    res.json({ success: true, message: "Insight operasional diterima", data: { ...response, source: "ai" } });
   } catch (error) {
     if (error.name === "ZodError") error.status = 400;
     next(error);

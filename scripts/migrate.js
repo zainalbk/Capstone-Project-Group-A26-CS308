@@ -29,6 +29,9 @@ if (!userColumns.has("token_version")) {
   if (!orderColumns.has("payment_proof_filename")) {
     db.exec("ALTER TABLE orders ADD COLUMN payment_proof_filename TEXT");
   }
+  if (!orderColumns.has("cancellation_reason")) {
+    db.exec("ALTER TABLE orders ADD COLUMN cancellation_reason TEXT");
+  }
   console.log(`Database migrated: ${absolutePath}`);
 } catch (error) {
   console.error(error);

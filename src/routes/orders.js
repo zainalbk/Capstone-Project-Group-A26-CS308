@@ -14,6 +14,11 @@ const publicOrderRateLimit = createRateLimiter({
   max: process.env.NODE_ENV === "test" ? 1000 : 30,
   message: "Terlalu banyak pesanan dari jaringan ini. Coba lagi nanti."
 });
+const publicOrderTrackingRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 1000 : 20,
+  message: "Terlalu banyak pencarian pesanan dari jaringan ini. Coba lagi nanti."
+});
 const paymentProofDirectory = path.resolve(process.env.PAYMENT_PROOF_DIRECTORY || "./data/payment-proofs");
 const deliveryMethods = [
   "Kurir Instant (Dipesan oleh customer)",
@@ -82,6 +87,12 @@ const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value
 
 const orderSchema = z.object({
   customer_name: z.string().trim().min(1).max(120),
+  customer_phone: z.string().trim().max(24).optional().default("").refine((value) => {
+    if (!value) return true;
+    const digits = value.replace(/\D/g, "");
+    return digits.length >= 8 && digits.length <= 15 && /^\+?[0-9][0-9\s()-]*$/.test(value);
+  }, "Nomor WhatsApp tidak valid."),
+  delivery_address: z.string().trim().max(500).optional().default(""),
   order_date: calendarDateSchema,
   delivery_date: calendarDateSchema,
   delivery_method: z.string().trim().min(1).max(100),
@@ -116,6 +127,21 @@ const publicOrderSchema = z.object({
     quantity: z.coerce.number().int().min(1).max(50)
   })).min(1).max(30))
 });
+
+const publicOrderTrackingSchema = z.object({
+  order_number: z.string().trim().min(1).max(24).regex(/^(?:#?TW-)?\d{1,15}$/i),
+  customer_phone: z.string().trim().min(8).max(24).refine((value) => {
+    const digits = value.replace(/\D/g, "");
+    return digits.length >= 8 && digits.length <= 15 && /^\+?[0-9][0-9\s()-]*$/.test(value);
+  })
+});
+
+function normalizeCustomerPhone(value) {
+  const digits = value.replace(/\D/g, "");
+  if (digits.startsWith("0062")) return `0${digits.slice(4)}`;
+  if (digits.startsWith("62")) return `0${digits.slice(2)}`;
+  return digits;
+}
 
 router.post("/public", publicOrderRateLimit, receivePaymentProof, async (req, res, next) => {
   let paymentProofFilename = "";
@@ -181,6 +207,61 @@ router.post("/public", publicOrderRateLimit, receivePaymentProof, async (req, re
       error.message = error.issues.map((issue) => issue.message).join(" ");
     }
     if (paymentProofFilename) await removePaymentProof(paymentProofFilename);
+    next(error);
+  }
+});
+
+router.post("/public/track", publicOrderTrackingRateLimit, async (req, res, next) => {
+  const parsed = publicOrderTrackingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Masukkan nomor pesanan dan nomor WhatsApp yang valid.",
+      data: null
+    });
+  }
+
+  const orderId = Number(parsed.data.order_number.replace(/^#?TW-/i, ""));
+  if (!Number.isSafeInteger(orderId) || orderId < 1) {
+    return res.status(400).json({
+      success: false,
+      message: "Masukkan nomor pesanan dan nomor WhatsApp yang valid.",
+      data: null
+    });
+  }
+
+  try {
+    const order = await get(
+      "SELECT id,customer_phone,status,delivery_date,delivery_method,total_price,updated_at FROM orders WHERE id=?",
+      [orderId]
+    );
+    if (!order || !order.customer_phone ||
+        normalizeCustomerPhone(order.customer_phone) !== normalizeCustomerPhone(parsed.data.customer_phone)) {
+      return res.status(404).json({
+        success: false,
+        message: "Pesanan tidak ditemukan. Periksa kembali nomor pesanan dan nomor WhatsApp Anda.",
+        data: null
+      });
+    }
+
+    const items = await all(
+      "SELECT p.name AS product_name,oi.quantity,oi.subtotal FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?",
+      [order.id]
+    );
+    res.json({
+      success: true,
+      message: "Status pesanan",
+      data: {
+        id: order.id,
+        status: order.status,
+        delivery_date: order.delivery_date,
+        delivery_method: order.delivery_method,
+        total_price: order.total_price,
+        updated_at: order.updated_at,
+        items
+      }
+    });
+  } catch (error) {
     next(error);
   }
 });
@@ -350,8 +431,9 @@ router.post("/", authorize("OWNER", "ADMIN"), async (req, res, next) => {
       const requirements = await calculateRequirements(resolvedItems);
       const inventoryStatus = requirements.some((row) => row.shortage > 0) ? "INSUFFICIENT" : "SUFFICIENT";
       const result = await run(
-        "INSERT INTO orders (customer_name,order_date,delivery_date,delivery_method,status,total_price,notes,inventory_status,inventory_shortages) VALUES (?,?,?,?,?,?,?,?,?)",
-        [body.customer_name, body.order_date, body.delivery_date, body.delivery_method, initialStatus, totalPrice, body.notes || null,
+        "INSERT INTO orders (customer_name,customer_phone,delivery_address,order_date,delivery_date,delivery_method,status,total_price,notes,inventory_status,inventory_shortages) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [body.customer_name, body.customer_phone || null, body.delivery_address || null, body.order_date, body.delivery_date,
+         body.delivery_method, initialStatus, totalPrice, body.notes || null,
          inventoryStatus, requirements.some((row) => row.shortage > 0) ? JSON.stringify(requirements) : null]
       );
       for (const item of resolvedItems) {
@@ -408,8 +490,9 @@ router.put("/:id", authorize("OWNER", "ADMIN"), async (req, res, next) => {
       const requirements = await calculateRequirements(resolvedItems);
       const inventoryStatus = requirements.some((row) => row.shortage > 0) ? "INSUFFICIENT" : "SUFFICIENT";
       await run(
-        "UPDATE orders SET customer_name=?,order_date=?,delivery_date=?,delivery_method=?,status=?,total_price=?,notes=?,inventory_status=?,inventory_shortages=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
-        [body.customer_name, body.order_date, body.delivery_date, body.delivery_method, nextStatus, totalPrice,
+        "UPDATE orders SET customer_name=?,customer_phone=?,delivery_address=?,order_date=?,delivery_date=?,delivery_method=?,status=?,total_price=?,notes=?,inventory_status=?,inventory_shortages=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        [body.customer_name, body.customer_phone || null, body.delivery_address || null, body.order_date, body.delivery_date,
+         body.delivery_method, nextStatus, totalPrice,
          body.notes || null, inventoryStatus, requirements.some((row) => row.shortage > 0) ? JSON.stringify(requirements) : null, req.params.id]
       );
       for (const item of resolvedItems) {
@@ -437,7 +520,10 @@ router.put("/:id", authorize("OWNER", "ADMIN"), async (req, res, next) => {
 
 router.patch("/:id/status", authorize("OWNER", "ADMIN"), async (req, res, next) => {
   try {
-    const body = z.object({ status: z.enum(["pending", "confirmed", "completed", "cancelled"]) }).parse(req.body);
+    const body = z.object({
+      status: z.enum(["pending", "confirmed", "completed", "cancelled"]),
+      cancellation_reason: z.string().trim().max(500).optional().default("")
+    }).parse(req.body);
     await transaction(async () => {
       const order = await get("SELECT * FROM orders WHERE id=?", [req.params.id]);
       if (!order) throw Object.assign(new Error("Pesanan tidak ditemukan"), { status: 404 });
@@ -454,7 +540,10 @@ router.patch("/:id/status", authorize("OWNER", "ADMIN"), async (req, res, next) 
         await restoreCancelledStock(order.id);
         await run("DELETE FROM sales_records WHERE order_id=?", [order.id]);
       }
-      await run("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", [body.status, req.params.id]);
+      await run(
+        "UPDATE orders SET status=?,cancellation_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        [body.status, body.status === "cancelled" ? (body.cancellation_reason || null) : null, req.params.id]
+      );
     });
     res.json({ success: true, message: "Status pesanan diperbarui", data: { id: Number(req.params.id), status: body.status } });
   } catch (error) {

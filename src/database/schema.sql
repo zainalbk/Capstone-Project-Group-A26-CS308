@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS orders (
   total_price INTEGER NOT NULL CHECK (total_price >= 0),
   notes TEXT,
   payment_proof_filename TEXT,
+  cancellation_reason TEXT,
   inventory_status TEXT,
   inventory_shortages TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
