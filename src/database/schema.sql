@@ -121,6 +121,15 @@ CREATE TABLE IF NOT EXISTS sales_records (
   FOREIGN KEY (order_id) REFERENCES orders(id)
 );
 
+CREATE TABLE IF NOT EXISTS operational_insight_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL CHECK (source IN ('ai','fallback')),
+  summary TEXT NOT NULL,
+  recommendations_json TEXT NOT NULL,
+  generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  generated_on TEXT NOT NULL DEFAULT (date('now','+7 hours')) UNIQUE
+);
+
 CREATE TABLE IF NOT EXISTS business_settings (
   setting_key TEXT PRIMARY KEY,
   setting_value REAL NOT NULL
@@ -139,3 +148,5 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_order_items_product ON order_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_stock_movements_ingredient ON stock_movements(ingredient_id);
 CREATE INDEX IF NOT EXISTS idx_sales_records_date ON sales_records(sale_date);
+CREATE INDEX IF NOT EXISTS idx_operational_insight_history_generated
+  ON operational_insight_history(generated_on DESC, id DESC);

@@ -8,6 +8,7 @@ const bcrypt = require("bcryptjs");
 process.env.DATABASE_PATH = "./test/test.db";
 process.env.JWT_SECRET = "test-secret-with-more-than-thirty-two-characters";
 process.env.NODE_ENV = "test";
+process.env.GEMINI_API_KEY = "";
 process.env.GENAI_API_KEY = "";
 process.env.PAYMENT_PROOF_DIRECTORY = path.resolve("./test/payment-proofs");
 process.env.STOREFRONT_IMAGE_DIRECTORY = path.resolve("./test/storefront-images");
@@ -43,7 +44,7 @@ async function resetDatabase() {
     dbModule.db.exec("ALTER TABLE orders ADD COLUMN cancellation_reason TEXT");
   }
   dbModule.db.exec("PRAGMA foreign_keys=OFF");
-  for (const table of ["sales_records","commissions","employees","stock_movements","order_items","orders","recipes","ingredients","products","users"]) {
+  for (const table of ["operational_insight_history","sales_records","commissions","employees","stock_movements","order_items","orders","recipes","ingredients","products","users"]) {
     dbModule.db.exec(`DELETE FROM ${table}`);
   }
   dbModule.db.exec("DELETE FROM business_settings");
@@ -702,31 +703,44 @@ test("net revenue settings and local forecast are available", async () => {
   assert.equal(commission.body.data.total, 2700);
 });
 
-test("operational insights can call OpenAI and validates its JSON response", async () => {
+test("operational insights can call Gemini and validates its JSON response", async () => {
   await resetDatabase();
   const token = await login();
   const originalFetch = global.fetch;
-  const originalApiKey = process.env.GENAI_API_KEY;
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalLegacyApiKey = process.env.GENAI_API_KEY;
   const originalApiUrl = process.env.GENAI_API_URL;
+  const originalModel = process.env.GEMINI_MODEL;
   let requestUrl;
   let requestOptions;
-  process.env.GENAI_API_KEY = "test-openai-key";
+  process.env.GEMINI_API_KEY = "test-gemini-key";
+  process.env.GENAI_API_KEY = "test-legacy-gemini-key";
   process.env.GENAI_API_URL = "";
+  process.env.GEMINI_MODEL = "gemini-test-model";
   global.fetch = async (url, options) => {
     requestUrl = url;
     requestOptions = options;
     return {
       ok: true,
       json: async () => ({
-        choices: [{ message: { content: JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
           summary: "Ada satu pesanan mendatang.",
           recommendations: ["Periksa stok sebelum batch berikutnya."]
-        }) } }]
+        }) }] } }]
       })
     };
   };
 
   try {
+    process.env.GEMINI_API_KEY = "";
+    const status = await request(app).get("/ai/status")
+      .set({ Authorization: `Bearer ${token}` });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.data.genai, true);
+    assert.equal(status.body.data.genai_provider, "Gemini");
+    assert.equal(JSON.stringify(status.body).includes("test-gemini-key"), false);
+
+    process.env.GEMINI_API_KEY = "test-gemini-key";
     const insights = await request(app).post("/ai/insights")
       .set({ Authorization: `Bearer ${token}` })
       .send({});
@@ -734,13 +748,67 @@ test("operational insights can call OpenAI and validates its JSON response", asy
     assert.equal(insights.body.data.source, "ai");
     assert.equal(insights.body.data.summary, "Ada satu pesanan mendatang.");
     assert.deepEqual(insights.body.data.recommendations, ["Periksa stok sebelum batch berikutnya."]);
-    assert.equal(requestUrl, "https://api.openai.com/v1/chat/completions");
-    assert.equal(requestOptions.headers.Authorization, "Bearer test-openai-key");
+    assert.equal(
+      requestUrl,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent"
+    );
+    assert.equal(requestOptions.headers["x-goog-api-key"], "test-gemini-key");
+    assert.equal(requestOptions.body.includes('"responseMimeType":"application/json"'), true);
   } finally {
     global.fetch = originalFetch;
-    process.env.GENAI_API_KEY = originalApiKey;
+    process.env.GEMINI_API_KEY = originalApiKey;
+    process.env.GENAI_API_KEY = originalLegacyApiKey;
     process.env.GENAI_API_URL = originalApiUrl;
+    process.env.GEMINI_MODEL = originalModel;
   }
+});
+
+test("operational insights reuse one summary per day and history is paginated", async () => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  process.env.GENAI_API_URL = "";
+  process.env.GEMINI_API_KEY = "";
+  process.env.GENAI_API_KEY = "";
+
+  const first = await request(app).post("/ai/insights").set(auth).send({});
+  const second = await request(app).post("/ai/insights").set(auth).send({});
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(first.body.data.source, "fallback");
+  assert.ok(first.body.data.id);
+  assert.ok(first.body.data.generated_at);
+  assert.equal(second.body.data.id, first.body.data.id);
+
+  const today = await request(app).get("/ai/insights/today").set(auth);
+  assert.equal(today.status, 200);
+  assert.equal(today.body.data.id, first.body.data.id);
+  assert.equal(today.body.data.generated_on, first.body.data.generated_on);
+  const sameDayCount = await dbModule.get(
+    "SELECT COUNT(*) AS count FROM operational_insight_history WHERE generated_on=date('now','+7 hours')"
+  );
+  assert.equal(sameDayCount.count, 1);
+
+  await dbModule.run(
+    `INSERT INTO operational_insight_history (source,summary,recommendations_json,generated_on)
+     VALUES ('fallback','Ringkasan kemarin','[]',date('now','+7 hours','-1 day'))`
+  );
+  await dbModule.run(
+    `INSERT INTO operational_insight_history (source,summary,recommendations_json,generated_on)
+     VALUES ('fallback','Ringkasan sebelumnya','[]',date('now','+7 hours','-2 days'))`
+  );
+  const latest = await request(app).get("/ai/insights/history?limit=2&offset=0").set(auth);
+  assert.equal(latest.status, 200);
+  assert.equal(latest.body.data.items.length, 2);
+  assert.equal(latest.body.data.items[0].id, first.body.data.id);
+  assert.equal(latest.body.data.items[0].source, "fallback");
+  assert.equal(latest.body.data.pagination.total, 3);
+  assert.equal(latest.body.data.pagination.has_more, true);
+
+  const older = await request(app).get("/ai/insights/history?limit=2&offset=2").set(auth);
+  assert.equal(older.status, 200);
+  assert.equal(older.body.data.items[0].summary, "Ringkasan sebelumnya");
+  assert.equal(older.body.data.pagination.has_more, false);
 });
 
 test("local regression forecast learns a rising weekday demand from 12 weeks", async () => {

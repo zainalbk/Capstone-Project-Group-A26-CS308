@@ -1,18 +1,29 @@
 const express = require("express");
 const { z } = require("zod");
-const { all, get } = require("../db");
+const { all, get, run } = require("../db");
 const { authenticate } = require("../middleware/auth");
 
 const router = express.Router();
 router.use(authenticate);
 
+function geminiApiKey() {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  return process.env.GENAI_API_URL ? "" : process.env.GENAI_API_KEY || "";
+}
+
 router.get("/status", async (req, res) => {
+  const configuredGeminiKey = geminiApiKey();
   res.json({
     success: true,
     message: "Status integrasi layanan AI",
     data: {
       ml: Boolean(process.env.ML_API_URL),
-      genai: Boolean(process.env.GENAI_API_URL || process.env.GENAI_API_KEY),
+      genai: Boolean(process.env.GENAI_API_URL || configuredGeminiKey),
+      genai_provider: process.env.GENAI_API_URL
+        ? "adapter"
+        : configuredGeminiKey
+          ? "Gemini"
+          : null,
       timeout_ms: Number(process.env.AI_REQUEST_TIMEOUT_MS || 5000)
     }
   });
@@ -102,49 +113,64 @@ async function callAi(url, apiKey, payload) {
   }
 }
 
-async function callOpenAi(apiKey, payload) {
+async function callGemini(apiKey, payload) {
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
     Number(process.env.AI_REQUEST_TIMEOUT_MS || 5000)
   );
+  const model = process.env.GEMINI_MODEL || "gemini-helium";
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`
+        "x-goog-api-key": apiKey
       },
       body: JSON.stringify({
-        model: process.env.GENAI_MODEL || "gpt-4o-mini",
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content: "Bertindaklah sebagai asisten operasional toko roti. Berikan ringkasan singkat dan rekomendasi praktis hanya berdasarkan data yang diberikan. Balas dalam Bahasa Indonesia sebagai JSON dengan properti summary (string) dan recommendations (array string). Jangan mengarang data."
-          },
-          { role: "user", content: JSON.stringify(payload) }
-        ]
+        systemInstruction: {
+          parts: [{
+            text: "Bertindaklah sebagai asisten operasional toko roti. Berikan ringkasan singkat dan rekomendasi praktis hanya berdasarkan data yang diberikan. Balas dalam Bahasa Indonesia sebagai JSON dengan properti summary (string) dan recommendations (array string). Jangan mengarang data."
+          }]
+        },
+        contents: [{ parts: [{ text: JSON.stringify(payload) }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: {
+              summary: { type: "STRING" },
+              recommendations: { type: "ARRAY", items: { type: "STRING" } }
+            },
+            required: ["summary", "recommendations"]
+          }
+        }
       }),
       signal: controller.signal
-    });
-    if (!response.ok) throw new Error(`OpenAI API returned HTTP ${response.status}`);
+      }
+    );
+    if (!response.ok) throw new Error(`Gemini API returned HTTP ${response.status}`);
     const result = await response.json();
-    const content = result.choices?.[0]?.message?.content;
-    if (typeof content !== "string") throw new Error("OpenAI returned no insight content.");
+    const content = result.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text)
+      .filter(Boolean)
+      .join("");
+    if (typeof content !== "string" || !content) throw new Error("Gemini returned no insight content.");
 
     let insight;
     try {
       insight = JSON.parse(content);
     } catch {
-      throw new Error("OpenAI returned invalid JSON for operational insights.");
+      throw new Error("Gemini returned invalid JSON for operational insights.");
     }
     if (
       typeof insight.summary !== "string" ||
       !Array.isArray(insight.recommendations) ||
       insight.recommendations.some((item) => typeof item !== "string")
     ) {
-      throw new Error("OpenAI returned insights in an unsupported format.");
+      throw new Error("Gemini returned insights in an unsupported format.");
     }
     return insight;
   } finally {
@@ -171,6 +197,71 @@ router.get("/sales-history", async (req, res, next) => {
     );
     res.json({ success: true, message: "Data historis untuk model AI", data: rows });
   } catch (error) { next(error); }
+});
+
+router.get("/insights/history", async (req, res, next) => {
+  try {
+    const { limit, offset } = z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+      offset: z.coerce.number().int().min(0).default(0)
+    }).parse(req.query);
+    const [items, total] = await Promise.all([
+      all(
+        `SELECT id,source,summary,recommendations_json,generated_at,generated_on
+         FROM operational_insight_history
+         ORDER BY generated_on DESC,id DESC LIMIT ? OFFSET ?`,
+        [limit, offset]
+      ),
+      get("SELECT COUNT(*) AS total FROM operational_insight_history")
+    ]);
+    res.json({
+      success: true,
+      message: "Riwayat ringkasan operasional",
+      data: {
+        items: items.map((item) => ({
+          id: item.id,
+          source: item.source,
+          summary: item.summary,
+          recommendations: JSON.parse(item.recommendations_json),
+          generated_at: item.generated_at,
+          generated_on: item.generated_on
+        })),
+        pagination: {
+          total: Number(total.total),
+          limit,
+          offset,
+          has_more: offset + items.length < Number(total.total)
+        }
+      }
+    });
+  } catch (error) {
+    if (error.name === "ZodError") error.status = 400;
+    next(error);
+  }
+});
+
+router.get("/insights/today", async (req, res, next) => {
+  try {
+    const item = await get(
+      `SELECT id,source,summary,recommendations_json,generated_at,generated_on
+       FROM operational_insight_history
+       WHERE generated_on=date('now','+7 hours')`
+    );
+    res.json({
+      success: true,
+      message: item ? "Ringkasan hari ini" : "Belum ada ringkasan hari ini",
+      data: item ? {
+        id: item.id,
+        source: item.source,
+        summary: item.summary,
+        recommendations: JSON.parse(item.recommendations_json),
+        generated_at: item.generated_at,
+        generated_on: item.generated_on
+      } : null
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.post("/predictions", async (req, res, next) => {
@@ -221,6 +312,25 @@ router.post("/predictions", async (req, res, next) => {
 router.post("/insights", async (req, res, next) => {
   try {
     const body = z.object({ period: z.string().max(100).optional(), context: z.record(z.string(), z.any()).optional() }).parse(req.body);
+    const todayInsight = await get(
+      `SELECT id,source,summary,recommendations_json,generated_at,generated_on
+       FROM operational_insight_history
+       WHERE generated_on=date('now','+7 hours')`
+    );
+    if (todayInsight) {
+      return res.json({
+        success: true,
+        message: "Ringkasan hari ini sudah tersedia",
+        data: {
+          id: todayInsight.id,
+          source: todayInsight.source,
+          summary: todayInsight.summary,
+          recommendations: JSON.parse(todayInsight.recommendations_json),
+          generated_at: todayInsight.generated_at,
+          generated_on: todayInsight.generated_on
+        }
+      });
+    }
     const lowStock = await all(
       "SELECT name,stock,minimum_stock,unit FROM ingredients WHERE status='ACTIVE' AND stock<=minimum_stock"
     );
@@ -245,11 +355,13 @@ router.post("/insights", async (req, res, next) => {
       upcoming_orders: upcoming,
       next_delivery: { date: nextScheduledDelivery(), ...nextDeliveryOrders[0] }
     };
+    const configuredGeminiKey = geminiApiKey();
     const response = process.env.GENAI_API_URL
       ? await callAi(process.env.GENAI_API_URL, process.env.GENAI_API_KEY, payload)
-      : process.env.GENAI_API_KEY
-        ? await callOpenAi(process.env.GENAI_API_KEY, payload)
+      : configuredGeminiKey
+        ? await callGemini(configuredGeminiKey, payload)
         : null;
+    let insight;
     if (!response) {
       const upcomingCount = upcoming.reduce((total, row) => total + Number(row.order_count), 0);
       const pendingCount = Number(upcoming.find((row) => row.status === "pending")?.order_count || 0);
@@ -264,19 +376,47 @@ router.post("/insights", async (req, res, next) => {
           `Siapkan ${nextDelivery.item_count} item untuk ${nextScheduledDelivery()} dari ${nextDelivery.order_count} pesanan terjadwal.`
         );
       }
-      return res.json({
-        success: true,
-        message: "Fallback rekomendasi operasional",
-        data: {
-          source: "fallback",
-          summary: `${upcomingCount} pesanan mendatang, omzet tercatat ${Number(sales.total).toLocaleString("id-ID")} rupiah, dan ${lowStock.length} bahan di bawah batas minimum.`,
-          recommendations
-        }
-      });
+      insight = {
+        source: "fallback",
+        summary: `${upcomingCount} pesanan mendatang, omzet tercatat ${Number(sales.total).toLocaleString("id-ID")} rupiah, dan ${lowStock.length} bahan di bawah batas minimum.`,
+        recommendations
+      };
+    } else {
+      insight = { ...response, source: "ai" };
     }
-    res.json({ success: true, message: "Insight operasional diterima", data: { ...response, source: "ai" } });
+    if (
+      typeof insight.summary !== "string" ||
+      !Array.isArray(insight.recommendations) ||
+      insight.recommendations.some((item) => typeof item !== "string")
+    ) {
+      throw Object.assign(new Error("Layanan AI mengembalikan format ringkasan yang tidak valid."), { status: 502 });
+    }
+    const saved = await run(
+      `INSERT INTO operational_insight_history
+       (source,summary,recommendations_json,generated_on)
+       VALUES (?,?,?,date('now','+7 hours'))
+       ON CONFLICT(generated_on) DO NOTHING`,
+      [insight.source, insight.summary, JSON.stringify(insight.recommendations)]
+    );
+    const record = await get(
+      `SELECT id,source,summary,recommendations_json,generated_at,generated_on
+       FROM operational_insight_history WHERE generated_on=date('now','+7 hours')`
+    );
+    res.json({
+      success: true,
+      message: saved.changes ? "Insight operasional tersimpan" : "Ringkasan hari ini sudah tersedia",
+      data: {
+        id: record.id,
+        source: record.source,
+        summary: record.summary,
+        recommendations: JSON.parse(record.recommendations_json),
+        generated_at: record.generated_at,
+        generated_on: record.generated_on
+      }
+    });
   } catch (error) {
     if (error.name === "ZodError") error.status = 400;
+    else if (error.name === "AbortError") error.status = 504;
     next(error);
   }
 });

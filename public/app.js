@@ -61,6 +61,13 @@ const state = {
   dashboardForecastMarkup: "",
   dashboardForecastLoading: false,
   dashboardInsightsLoading: false,
+  insightHistory: [],
+  insightHistoryTotal: 0,
+  insightHistoryOffset: 0,
+  insightHistoryHasMore: false,
+  insightHistoryLoading: false,
+  insightHistoryError: "",
+  insightHistoryRefreshPending: false,
   aiStatus: { ml: false, genai: false, timeout_ms: 5000 },
   revenue: { summary: { total: 0, transaction_count: 0 }, transactions: [], by_product: [] }
 };
@@ -505,9 +512,9 @@ function renderDashboard() {
   const totalQuota = state.products.filter((item) => item.status === "ACTIVE")
     .reduce((sum, item) => sum + Number(item.quota_limit || 0), 0);
   const lowStockFoot = `${lowStock.filter((item) => Number(item.stock) <= 0).length} habis, ${lowStock.filter((item) => Number(item.stock) > 0).length} perlu restok`;
-  const aiStatusLabel = state.aiStatus?.ml || state.aiStatus?.genai
-    ? `AI terhubung · ML ${state.aiStatus.ml ? "aktif" : "belum"} · GenAI ${state.aiStatus.genai ? "aktif" : "belum"}`
-    : "AI belum dihubungkan · menggunakan mode lokal";
+  const forecastProvider = state.aiStatus?.ml ? "ML eksternal" : "regresi lokal";
+  const insightProvider = state.aiStatus?.genai_provider || (state.aiStatus?.genai ? "GenAI" : "aturan lokal");
+  const aiStatusLabel = `Prediksi: ${forecastProvider} · Insight: ${insightProvider}`;
   const ownerMetrics = `
       <article class="metric-card"><div class="metric-head">Omzet ${period.label}</div><div class="metric-value">${currency(monthRevenue)}</div><div class="metric-foot">Batch ${period.label}</div></article>
       <article class="metric-card"><div class="metric-head">Jumlah Pesanan</div><div class="metric-value">${monthOrders.length}</div><div class="metric-foot">${dashboardDateLabel(nextDates[0])} &amp; ${dashboardDateLabel(nextDates[1])}</div></article>
@@ -563,7 +570,92 @@ function renderDashboard() {
           <div id="forecast-chart">${state.dashboardForecastMarkup || dashboardForecastLoadingMarkup()}</div>
         </section>
       </div>
+      <section class="dashboard-insight-history" aria-labelledby="insight-history-title">
+        <div class="dashboard-insight-history-heading">
+          <h3 id="insight-history-title">Riwayat Ringkasan Operasional</h3>
+          <span id="insight-history-count">${state.insightHistoryTotal} ringkasan</span>
+        </div>
+        <div id="insight-history-list">${dashboardInsightHistoryMarkup()}</div>
+      </section>
     </section>`;
+}
+
+function dashboardInsightHistoryMarkup() {
+  const entries = state.insightHistory.map((item) => `
+    <details class="insight-history-item">
+      <summary>
+        <span>${escapeHtml(insightTimestamp(item.generated_at))}</span>
+        <span class="insight-history-source${item.source === "ai" ? " ai" : ""}">${item.source === "ai" ? "AI" : "Aturan lokal"}</span>
+      </summary>
+      <div class="insight-history-content">
+        <p>${escapeHtml(item.summary)}</p>
+        ${item.recommendations.length
+          ? `<ul>${item.recommendations.map((recommendation) => `<li>${escapeHtml(recommendation)}</li>`).join("")}</ul>`
+          : ""}
+      </div>
+    </details>`).join("");
+  const empty = state.insightHistoryError
+    ? `<p class="insight-history-message error">${escapeHtml(state.insightHistoryError)}</p><button class="text-button" type="button" data-retry-insight-history>Coba lagi</button>`
+    : state.insightHistoryLoading && !state.insightHistory.length
+      ? '<p class="insight-history-message">Memuat riwayat ringkasan…</p>'
+      : !state.insightHistory.length
+        ? '<p class="insight-history-message">Belum ada ringkasan yang tersimpan.</p>'
+        : "";
+  const loadMore = state.insightHistoryHasMore
+    ? `<button class="button-outline insight-history-more" type="button" data-load-more-insight-history${state.insightHistoryLoading ? " disabled" : ""}>${state.insightHistoryLoading ? "Memuat…" : "Muat ringkasan sebelumnya"}</button>`
+    : "";
+  return `${empty}${entries}${loadMore}`;
+}
+
+function insightTimestamp(value) {
+  const normalized = value.includes("T")
+    ? (value.endsWith("Z") ? value : `${value}Z`)
+    : `${value.replace(" ", "T")}Z`;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(date);
+}
+
+function renderDashboardInsightHistory() {
+  const container = $("#insight-history-list");
+  if (!container) return;
+  container.innerHTML = dashboardInsightHistoryMarkup();
+  $("#insight-history-count").textContent = `${state.insightHistoryTotal} ringkasan`;
+}
+
+async function loadDashboardInsightHistory(append = false) {
+  if (state.insightHistoryLoading) {
+    if (!append) state.insightHistoryRefreshPending = true;
+    return;
+  }
+  const offset = append ? state.insightHistoryOffset : 0;
+  state.insightHistoryLoading = true;
+  state.insightHistoryError = "";
+  renderDashboardInsightHistory();
+  try {
+    const history = await api(`/ai/insights/history?limit=10&offset=${offset}`);
+    state.insightHistory = append
+      ? [...state.insightHistory, ...history.items]
+      : history.items;
+    state.insightHistoryTotal = history.pagination.total;
+    state.insightHistoryOffset = offset + history.items.length;
+    state.insightHistoryHasMore = history.pagination.has_more;
+  } catch (error) {
+    state.insightHistoryError = error.message || "Riwayat ringkasan gagal dimuat.";
+  } finally {
+    state.insightHistoryLoading = false;
+    renderDashboardInsightHistory();
+    if (state.insightHistoryRefreshPending) {
+      state.insightHistoryRefreshPending = false;
+      await loadDashboardInsightHistory();
+    }
+  }
 }
 
 function dashboardHistoryBatches() {
@@ -705,17 +797,27 @@ async function loadDashboardInsights() {
   const button = $("#generate-insights");
   SystemStatus.setButtonBusy(button, true, { label: "Menyusun ringkasan…" });
   try {
-    const insight = await api("/ai/insights", { method: "POST", body: JSON.stringify({}) });
+    const savedToday = await api("/ai/insights/today");
+    const reusedToday = Boolean(savedToday);
+    const insight = savedToday || await api("/ai/insights", {
+      method: "POST",
+      body: JSON.stringify({})
+    });
     const recommendations = Array.isArray(insight.recommendations) ? insight.recommendations : [];
     if (!insight.summary && !recommendations.length) throw new Error("Ringkasan operasional tidak berisi rekomendasi.");
     result.innerHTML = `${insight.summary ? `<p>${escapeHtml(insight.summary)}</p>` : ""}<ul>${recommendations.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
     $("#insight-source").textContent = insight.source === "ai" ? "Dihasilkan oleh AI" : "Dibuat otomatis berdasarkan aturan";
+    if (reusedToday) {
+      $("#insight-success").textContent = "Ringkasan hari ini sudah dibuat; menampilkan hasil tersimpan.";
+      $("#insight-success").classList.remove("hidden");
+    }
     if (insight.source === "fallback") {
       $("#insight-warning").textContent = "AI tidak tersedia. Rekomendasi ini dibuat dari aturan operasional dan data lokal.";
       $("#insight-warning").classList.remove("hidden");
-    } else {
+    } else if (!reusedToday) {
       $("#insight-success").classList.remove("hidden");
     }
+    await loadDashboardInsightHistory();
   } catch (error) {
     result.textContent = "Ringkasan belum dapat dimuat.";
     $("#insight-error").textContent = error.message || "Terjadi kesalahan saat memuat ringkasan.";
@@ -2027,6 +2129,7 @@ function performSetPage(page) {
   if (page === "dashboard") {
     loadDashboardInsights();
     loadDashboardForecast();
+    loadDashboardInsightHistory();
   } else if (page === "orders") {
     loadOrdersList();
   } else if (page === "products") {
@@ -2804,6 +2907,14 @@ function bindPageEvents() {
   if (forecastButton) forecastButton.addEventListener("click", loadDashboardForecast);
 
   $("#page-content").onclick = async (event) => {
+    if (event.target.closest("[data-load-more-insight-history]")) {
+      loadDashboardInsightHistory(true);
+      return;
+    }
+    if (event.target.closest("[data-retry-insight-history]")) {
+      loadDashboardInsightHistory();
+      return;
+    }
     if (event.target.closest("[data-new-order]")) {
       openOrderForm();
       return;
@@ -3182,6 +3293,7 @@ async function openDashboard() {
     await refresh();
     loadDashboardInsights();
     loadDashboardForecast();
+    loadDashboardInsightHistory();
   } catch (error) {
     if (!state.token) {
       showLogin();

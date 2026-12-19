@@ -25,7 +25,7 @@ npm.cmd start
 
 Paste the generated random value into `JWT_SECRET` in `.env`. For a real installation, set a unique `OWNER_EMAIL` and `OWNER_PASSWORD` (at least 16 characters) and run `npm.cmd run bootstrap:owner`; do not run the demo seed. Server default: `http://localhost:3000`. Etalase menu tersedia di `/`, formulir pesanan pelanggan di `/pesan.html`, dan dashboard operasional melalui tombol masuk. `/health` memeriksa kesehatan API dan `/api-info` menampilkan informasi layanan.
 
-Dashboard menyediakan ringkasan operasional, input dan perubahan pesanan, jadwal rutin Selasa/Jumat serta tanggal khusus, pratinjau kuota, katalog menu yang dapat ditambah dan diedit (nama, kategori, harga, deskripsi, foto, dan kuota), pengaturan foto utama beranda, stok dan resep bahan, omzet kotor/bersih, pengelolaan komisi karyawan, serta ringkasan dan prediksi permintaan. Foto utama beranda dan foto menu menerima JPG, PNG, atau WebP hingga 2 MB dan ditampilkan pada etalase publik; jika foto utama belum diunggah, area tersebut menampilkan “gambar kosong”. Formulir pesanan pelanggan menghitung total berdasarkan harga produk di database, menerima bukti pembayaran JPG/PNG/WebP/PDF maksimal 10 MB, dan menyimpan bukti di luar direktori publik agar hanya staf terautentikasi yang dapat melihatnya. Seed demo menambahkan 12 minggu data penjualan sintetis pada Selasa/Jumat. Prediksi lokal memasang regresi linear pada histori 12 pekan untuk hari pengiriman yang sama; layanan ML dan Generative AI eksternal dapat dikonfigurasi melalui environment, dengan fallback lokal saat belum dikonfigurasi. Data kosong ditandai secara eksplisit.
+Dashboard menyediakan ringkasan operasional, input dan perubahan pesanan, jadwal rutin Selasa/Jumat serta tanggal khusus, pratinjau kuota, katalog menu yang dapat ditambah dan diedit (nama, kategori, harga, deskripsi, foto, dan kuota), pengaturan foto utama beranda, stok dan resep bahan, omzet kotor/bersih, pengelolaan komisi karyawan, serta ringkasan dan prediksi permintaan. Riwayat ringkasan operasional disimpan permanen dan dibatasi satu ringkasan per hari (WIB); jika sudah ada, dashboard memakai ringkasan tersimpan tanpa membuat panggilan AI baru. Foto utama beranda dan foto menu menerima JPG, PNG, atau WebP hingga 2 MB dan ditampilkan pada etalase publik; jika foto utama belum diunggah, area tersebut menampilkan “gambar kosong”. Formulir pesanan pelanggan menghitung total berdasarkan harga produk di database, menerima bukti pembayaran JPG/PNG/WebP/PDF maksimal 10 MB, dan menyimpan bukti di luar direktori publik agar hanya staf terautentikasi yang dapat melihatnya. Seed demo menambahkan 12 minggu data penjualan sintetis pada Selasa/Jumat. Prediksi lokal memasang regresi linear pada histori 12 pekan untuk hari pengiriman yang sama; layanan ML dan Generative AI eksternal dapat dikonfigurasi melalui environment, dengan fallback lokal saat belum dikonfigurasi. Data kosong ditandai secara eksplisit.
 
 ## Status terhadap Project Plan
 
@@ -34,7 +34,7 @@ Dashboard menyediakan ringkasan operasional, input dan perubahan pesanan, jadwal
 | Pesanan, jadwal Selasa/Jumat/custom, validasi kuota produk | Tersedia; kuota disimpan per produk dan diuji dengan skenario Paket Alit 15 + 10 terhadap limit 20. |
 | Kalkulasi resep, pengurangan stok, peringatan kekurangan | Tersedia; diuji pada contoh 100 pcs, kebutuhan tepung sekitar 3,57 kg dengan kekurangan sekitar 0,57 kg. |
 | Rekap omzet dan komisi fleksibel | Tersedia; metode komisi persentase maupun nominal tetap didukung. |
-| Prediksi dan insight operasional | Regresi lokal dan fallback insight tersedia; endpoint ML/GenAI eksternal siap dikonfigurasi. Akurasi target dan kredensial model eksternal belum ditetapkan. |
+| Prediksi dan insight operasional | Prediksi memakai regresi linear yang dipasang pada histori penjualan 12 pekan; ringkasan operasional terintegrasi langsung dengan Gemini dan memakai fallback berbasis aturan jika Gemini belum dikonfigurasi. Endpoint model prediksi eksternal tetap opsional. |
 | Data historis sintetis dan pengujian fungsional | Seed menyediakan 12 pekan data; `npm.cmd test` mencakup alur API, kuota, stok, prediksi, dan akses. |
 | Panduan penggunaan dan deployment online | Setup, endpoint, dan aturan operasional didokumentasikan di README; aplikasi dapat dijalankan lewat Docker. Deployment ke domain publik dan laporan Google Sheets belum dilakukan karena memerlukan hosting, domain/TLS, dan workspace tim. |
 
@@ -127,7 +127,9 @@ Format error:
 | PATCH | `/finance/commissions/:id/payment` | Ubah status pembayaran komisi |
 | GET | `/ai/sales-history` | Data historis untuk model prediksi |
 | POST | `/ai/predictions` | Proxy ML eksternal (bila dikonfigurasi) atau baseline tren historis lokal |
-| POST | `/ai/insights` | Proxy Generative AI atau rekomendasi rule-based dari stok dan pesanan |
+| POST | `/ai/insights` | Buat atau ambil kembali ringkasan hari ini; satu ringkasan per hari |
+| GET | `/ai/insights/today` | Ambil ringkasan operasional yang sudah tersimpan untuk hari ini |
+| GET | `/ai/insights/history` | Riwayat ringkasan tersimpan dengan pagination (`limit`, `offset`) |
 
 ## Aturan bisnis
 
@@ -142,8 +144,9 @@ Format error:
 
 ## Environment
 
-Konfigurasi AI seluruhnya melalui environment variables. Untuk memakai OpenAI langsung pada ringkasan operasional, isi `GENAI_API_KEY` dan biarkan `GENAI_API_URL` kosong; model default adalah `gpt-4o-mini` dan dapat diubah melalui `GENAI_MODEL`. Jika `GENAI_API_URL` diisi, aplikasi tetap memakai endpoint adapter kustom. Prediksi permintaan tetap menggunakan `ML_API_URL` opsional atau baseline lokal.
+Konfigurasi AI seluruhnya melalui environment variables. Buat Gemini API key di [Google AI Studio](https://aistudio.google.com/app/apikey), lalu isi `GEMINI_API_KEY` pada `.env` dan biarkan `GENAI_API_URL` kosong untuk ringkasan operasional Gemini. Demi kompatibilitas konfigurasi lama, saat `GEMINI_API_KEY` kosong dan `GENAI_API_URL` tidak diatur, `GENAI_API_KEY` juga diterima sebagai key Gemini. Model default adalah `gemini-helium` dan dapat diubah melalui `GEMINI_MODEL`. Jika `GENAI_API_URL` diisi, aplikasi memakai endpoint adapter kustom dengan `GENAI_API_KEY` opsional. Prediksi permintaan menggunakan regresi linear lokal yang dipasang pada histori penjualan 12 pekan; layanan model terpisah dapat dihubungkan melalui `ML_API_URL`. Jangan commit `.env` atau membagikan API key.
 
 - `ML_API_URL`, `ML_API_KEY`
-- `GENAI_API_URL`, `GENAI_API_KEY`
+- `GEMINI_API_KEY`, `GEMINI_MODEL`
+- `GENAI_API_URL`, `GENAI_API_KEY` (opsional, adapter khusus)
 - `AI_REQUEST_TIMEOUT_MS`
