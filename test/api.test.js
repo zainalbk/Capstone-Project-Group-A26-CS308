@@ -18,6 +18,7 @@ process.env.STOREFRONT_IMAGE_DIRECTORY = path.resolve("./test/storefront-images"
 
 const dbModule = require("../src/db");
 const app = require("../src/app");
+const { handler: netlifyHandler } = require("../netlify/functions/api");
 
 test("Postgres adapter translates placeholders and SQLite-only expressions", () => {
   assert.equal(
@@ -120,6 +121,24 @@ async function login() {
   assert.equal(response.status, 200);
   return response.body.data.token;
 }
+
+test("Netlify function parses Fetch API request bodies", async () => {
+  await resetDatabase();
+  const response = await netlifyHandler(new Request(
+    "https://tewiwi.test/.netlify/functions/api/auth/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "owner@test.local", password: "Password123!" })
+    }
+  ), { ip: "127.0.0.1" });
+
+  const responseBody = await response.text();
+  assert.equal(response.status, 200, responseBody);
+  const result = JSON.parse(responseBody);
+  assert.equal(result.success, true);
+  assert.equal(result.data.user.email, "owner@test.local");
+});
 
 test("health and authentication protect the API", async () => {
   await resetDatabase();

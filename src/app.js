@@ -46,6 +46,26 @@ app.use((req, res, next) => {
   if (req.secure) res.set("Strict-Transport-Security", "max-age=31536000");
   next();
 });
+app.use((req, _res, next) => {
+  const contentType = req.headers["content-type"] || "";
+  if (!Buffer.isBuffer(req.body) || !/^application\/json(?:\s*;|$)/i.test(contentType)) {
+    return next();
+  }
+  if (req.body.length > 1024 * 1024) {
+    return next(Object.assign(new Error("Request body exceeds 1 MB."), { status: 413 }));
+  }
+  if (req.body.length === 0) {
+    req.body = {};
+    return next();
+  }
+  try {
+    req.body = JSON.parse(req.body.toString("utf8"));
+  } catch (error) {
+    error.status = 400;
+    return next(error);
+  }
+  next();
+});
 const noStore = (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
