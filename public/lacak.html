@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f1e7">
+    <meta name="description" content="Lacak status pesanan Tewiwi Bakehouse menggunakan nomor pesanan dan WhatsApp Anda.">
+    <title>Lacak Pesanan — Tewiwi Bakehouse</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="order-page tracking-page">
+    <main class="tracking-shell">
+      <header class="tracking-header">
+        <a class="tracking-back-link" href="/">← <span>Kembali ke Etalase</span><span class="tracking-mobile-back">Etalase</span></a>
+        <a class="tracking-brand" href="/" aria-label="Tewiwi Bakehouse">
+          <img src="/images/tewiwi-icon.jpeg" alt="">
+          <span><strong>Tewiwi Bakehouse</strong><small>Lacak Pesanan</small></span>
+        </a>
+        <span id="tracking-date" class="order-current-date"></span>
+      </header>
+
+      <div class="tracking-content">
+        <section class="tracking-intro">
+          <h1>Lacak Pesanan</h1>
+          <p>Masukkan nomor pesanan dan nomor WhatsApp yang digunakan saat memesan untuk melihat status terbaru.</p>
+        </section>
+
+        <form id="tracking-form" class="tracking-form" novalidate>
+          <label>Nomor Pesanan <span>*</span>
+            <input id="tracking-order-number" name="order_number" type="text" maxlength="24" autocomplete="off" placeholder="#TW-1044" required>
+          </label>
+          <label>Nomor WhatsApp <span>*</span>
+            <input id="tracking-customer-phone" name="customer_phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="0812-3456-7890" required>
+          </label>
+          <button id="tracking-submit" type="submit"><span aria-hidden="true">⌕</span> Cari</button>
+          <p id="tracking-form-error" class="tracking-form-error hidden" role="alert"></p>
+        </form>
+
+        <div id="tracking-feedback" class="tracking-feedback" aria-live="polite">
+          <section id="tracking-loading" class="tracking-loading-card hidden" aria-label="Memuat status pesanan">
+            <div class="tracking-skeleton-heading"><span></span><span></span></div>
+            <div class="tracking-skeleton-progress"><span></span><span></span><span></span></div>
+            <div class="tracking-skeleton-panel"></div>
+            <div class="tracking-skeleton-line"></div>
+            <div class="tracking-skeleton-line short"></div>
+          </section>
+
+          <section id="tracking-not-found" class="tracking-message-card hidden">
+            <span class="tracking-message-icon" aria-hidden="true">⌕</span>
+            <h2>Pesanan tidak ditemukan</h2>
+            <p>Periksa kembali Nomor Pesanan dan Nomor WhatsApp yang Anda masukkan, lalu coba cari ulang.</p>
+          </section>
+
+          <section id="tracking-error" class="tracking-message-card tracking-error-card hidden">
+            <span class="tracking-message-icon" aria-hidden="true">!</span>
+            <h2>Gagal memuat status pesanan</h2>
+            <p id="tracking-error-message">Terjadi gangguan koneksi saat mengambil data pesanan. Silakan coba lagi.</p>
+            <button id="tracking-retry" type="button">↻ Coba Lagi</button>
+          </section>
+
+          <section id="tracking-result" class="tracking-result-card hidden" aria-label="Detail pesanan">
+            <div class="tracking-result-heading">
+              <div><span>Nomor Pesanan</span><strong id="tracking-result-number"></strong></div>
+              <span id="tracking-status" class="tracking-status"></span>
+            </div>
+            <div id="tracking-cancel-notice" class="tracking-cancel-notice hidden">
+              <strong>⊗ Pesanan Dibatalkan</strong>
+              <p id="tracking-cancel-message"></p>
+            </div>
+            <ol id="tracking-progress" class="tracking-progress" aria-label="Progres pesanan">
+              <li data-step="pending"><span>1</span><strong>Menunggu konfirmasi</strong></li>
+              <li data-step="confirmed"><span>2</span><strong>Dikonfirmasi</strong></li>
+              <li data-step="completed"><span>3</span><strong>Selesai</strong></li>
+            </ol>
+            <div class="tracking-delivery-summary">
+              <div><span>Jadwal Pengiriman</span><strong id="tracking-delivery-date"></strong></div>
+              <div><span>Metode Pengiriman</span><strong id="tracking-delivery-method"></strong></div>
+            </div>
+            <div id="tracking-items" class="tracking-items"></div>
+            <div class="tracking-total"><strong>Total Pembayaran</strong><strong id="tracking-total-price"></strong></div>
+          </section>
+        </div>
+      </div>
+    </main>
+    <script src="/system-status.js" defer></script>
+    <script src="/tracking.js" defer></script>
+  </body>
+</html>
