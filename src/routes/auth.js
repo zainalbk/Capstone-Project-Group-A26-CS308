@@ -12,6 +12,11 @@ const loginRateLimit = createRateLimiter({
   max: process.env.NODE_ENV === "test" ? 1000 : 10,
   message: "Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit."
 });
+const changePasswordRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 1000 : 10,
+  message: "Terlalu banyak percobaan mengganti password. Coba lagi dalam 15 menit."
+});
 
 router.post("/login", loginRateLimit, async (req, res, next) => {
   try {
@@ -44,6 +49,37 @@ router.post("/logout", authenticate, async (req, res, next) => {
     await run("UPDATE users SET token_version=token_version+1 WHERE id=?", [req.user.sub]);
     res.json({ success: true, message: "Sesi berhasil dicabut.", data: null });
   } catch (error) { next(error); }
+});
+
+router.post("/change-password", changePasswordRateLimit, authenticate, async (req, res, next) => {
+  try {
+    const body = z.object({
+      current_password: z.string().min(1).max(128),
+      new_password: z.string().min(12).max(128)
+    }).parse(req.body);
+    if (body.current_password === body.new_password) {
+      return res.status(400).json({ success: false, message: "Password baru harus berbeda dari password saat ini.", data: null });
+    }
+
+    const user = await get("SELECT password_hash FROM users WHERE id=?", [req.user.sub]);
+    if (!user || !(await bcrypt.compare(body.current_password, user.password_hash))) {
+      return res.status(400).json({ success: false, message: "Password saat ini salah.", data: null });
+    }
+
+    const passwordHash = await bcrypt.hash(body.new_password, 12);
+    const result = await run(
+      "UPDATE users SET password_hash=?,token_version=token_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND password_hash=?",
+      [passwordHash, req.user.sub, user.password_hash]
+    );
+    if (result.changes !== 1) {
+      return res.status(409).json({ success: false, message: "Password akun berubah. Silakan masuk kembali.", data: null });
+    }
+
+    res.json({ success: true, message: "Password berhasil diubah. Silakan masuk kembali.", data: null });
+  } catch (error) {
+    if (error.name === "ZodError") error.status = 400;
+    next(error);
+  }
 });
 
 router.post("/users", authenticate, async (req, res, next) => {

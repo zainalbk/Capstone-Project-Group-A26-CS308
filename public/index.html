@@ -154,6 +154,7 @@
         <div class="sidebar-bottom">
           <div class="sidebar-note"><span class="note-dot"></span><span><strong>Sistem aktif</strong><small>Data tersinkron</small></span></div>
           <button id="sidebar-storefront" class="sidebar-storefront" type="button">▦ <span>Etalase Toko</span></button>
+          <button id="change-password-button" class="sidebar-storefront" type="button">⌑ <span>Ganti Password</span></button>
           <button id="logout-button" class="logout-button">↪ <span>Keluar</span></button>
         </div>
       </aside>
@@ -172,6 +173,26 @@
         </header>
         <section id="page-content" class="page-content"></section>
       </main>
+    </div>
+    <div id="change-password-modal" class="change-password-backdrop hidden">
+      <section class="change-password-dialog" role="dialog" aria-modal="true" aria-labelledby="change-password-title">
+        <header>
+          <div><h2 id="change-password-title">Ganti Password</h2><p>Masukkan password saat ini dan password baru.</p></div>
+          <button id="close-change-password" class="modal-close" type="button" aria-label="Tutup">×</button>
+        </header>
+        <form id="change-password-form">
+          <div class="change-password-fields">
+            <label>Password saat ini<input name="current_password" type="password" autocomplete="current-password" maxlength="128" required></label>
+            <label>Password baru<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>Minimal 12 karakter.</small></label>
+            <label>Ulangi password baru<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+            <p id="change-password-error" class="change-password-error" role="alert" aria-live="polite"></p>
+          </div>
+          <footer>
+            <button id="cancel-change-password" class="button-outline" type="button">Batal</button>
+            <button id="submit-change-password" class="button-primary" type="submit">Simpan Password</button>
+          </footer>
+        </form>
+      </section>
     </div>
     <div id="payment-proof-modal" class="proof-modal hidden" role="dialog" aria-modal="true" aria-labelledby="proof-modal-title">
       <div class="proof-modal-card">
