@@ -2,6 +2,9 @@
   publish = "public"
   functions = "netlify/functions"
 
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "CORS_ORIGIN"
+
 [functions]
   node_bundler = "esbuild"
 

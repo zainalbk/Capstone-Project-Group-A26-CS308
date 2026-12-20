@@ -133,7 +133,7 @@ Aplikasi dapat dijalankan sebagai situs statis Netlify dengan API Express di Net
    - `SUPABASE_URL`: project URL Supabase
    - `SUPABASE_SERVICE_ROLE_KEY`: service-role key Supabase (**rahasia; hanya backend**)
    - `JWT_SECRET`: nilai acak minimal 32 byte
-   - `CORS_ORIGIN`: URL situs Netlify, misalnya `https://nama-situs.netlify.app`
+   - `CORS_ORIGIN`: URL situs Netlify, misalnya `https://nama-situs.netlify.app`. Ini origin publik, bukan kredensial; Netlify mengecualikan hanya key ini dari pemindaian secret.
    - `GEMINI_API_KEY`: opsional, jika ringkasan operasional AI akan memakai Gemini
 7. Deploy ulang. Uji `https://nama-situs.netlify.app/health`; respons harus menyatakan `status: "ok"` dan `payment_proof_mode: "signed-upload"`. Kemudian uji login dashboard, menu, unggah gambar, unggah bukti pembayaran, dan pelacakan pesanan sebelum membagikan situs demo.
 
