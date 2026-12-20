@@ -10,6 +10,7 @@
     "migrate:postgres": "node scripts/migrate-postgres.js",
     "seed": "node scripts/seed.js",
     "bootstrap:owner": "node scripts/bootstrap-owner.js",
+    "reset:user-password": "node scripts/reset-user-password.js",
     "test": "node --test"
   },
   "dependencies": {
