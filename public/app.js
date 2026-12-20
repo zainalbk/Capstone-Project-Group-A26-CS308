@@ -91,6 +91,7 @@ let productPreviewObjectUrl = null;
 let heroPreviewObjectUrl = null;
 let paymentProofObjectUrl = null;
 let paymentProofRequestId = 0;
+let passwordChangeBusy = false;
 
 /* Pembungkus fetch terpusat: 401 (sesi berakhir), 403, 404, 5xx, dan kegagalan
    jaringan ditangani oleh modul bersama SystemStatus agar konsisten di semua halaman. */
@@ -207,6 +208,20 @@ function requestLogout() {
     danger: true,
     onConfirm: () => logout()
   });
+}
+
+function openChangePasswordModal() {
+  $("#change-password-error").textContent = "";
+  $("#change-password-modal").classList.remove("hidden");
+  $('#change-password-form input[name="current_password"]').focus();
+  setMobileNav(false);
+}
+
+function closeChangePasswordModal() {
+  if (passwordChangeBusy) return;
+  $("#change-password-form").reset();
+  $("#change-password-error").textContent = "";
+  $("#change-password-modal").classList.add("hidden");
 }
 
 async function loadData() {
@@ -3343,6 +3358,52 @@ $("#login-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("#change-password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (passwordChangeBusy) return;
+
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const newPassword = form.get("new_password");
+  const submitButton = $("#submit-change-password");
+  const error = $("#change-password-error");
+  error.textContent = "";
+  if (newPassword !== form.get("confirm_password")) {
+    error.textContent = "Konfirmasi password baru tidak cocok.";
+    $('#change-password-form input[name="confirm_password"]').focus();
+    return;
+  }
+
+  passwordChangeBusy = true;
+  SystemStatus.setButtonBusy(submitButton, true, { label: "Menyimpan..." });
+  try {
+    await api("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: form.get("current_password"),
+        new_password: newPassword
+      })
+    });
+    passwordChangeBusy = false;
+    closeChangePasswordModal();
+    SystemStatus.clearSession();
+    state.token = null;
+    state.user = null;
+    showLogin();
+    showToast("Password berhasil diubah. Silakan masuk kembali.", "success");
+  } catch (requestError) {
+    if (requestError.status === 401) {
+      passwordChangeBusy = false;
+      closeChangePasswordModal();
+      return;
+    }
+    error.textContent = requestError.message;
+  } finally {
+    passwordChangeBusy = false;
+    SystemStatus.setButtonBusy(submitButton, false);
+  }
+});
+
 $("#toggle-password").addEventListener("click", () => {
   const passwordInput = $('#login-form input[name="password"]');
   const toggle = $("#toggle-password");
@@ -3376,6 +3437,12 @@ $("#mobile-nav-toggle").addEventListener("click", () => {
 });
 $("#sidebar-overlay").addEventListener("click", () => setMobileNav(false));
 $("#sidebar-storefront").addEventListener("click", showStorefront);
+$("#change-password-button").addEventListener("click", openChangePasswordModal);
+$("#close-change-password").addEventListener("click", closeChangePasswordModal);
+$("#cancel-change-password").addEventListener("click", closeChangePasswordModal);
+$("#change-password-modal").addEventListener("click", (event) => {
+  if (event.target.id === "change-password-modal") closeChangePasswordModal();
+});
 $("#orders-back-button").addEventListener("click", backToOrders);
 $("#page-content").addEventListener("click", (event) => {
   if (event.target.closest("#retry-dashboard")) openDashboard();
@@ -3388,6 +3455,10 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   setMobileNav(false);
+  if (!$("#change-password-modal").classList.contains("hidden")) {
+    closeChangePasswordModal();
+    return;
+  }
   if (state.menuConfirm) { closeMenuConfirm(); return; }
   if (state.menuDrawerOpen) { closeProductDrawer(); return; }
   if (state.menuHeroOpen) { closeHeroModal(); return; }

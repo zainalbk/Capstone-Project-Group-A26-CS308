@@ -152,6 +152,8 @@ test("health and authentication protect the API", async () => {
   assert.match(root.text, /href="\/pesan\.html"/);
   assert.match(root.text, /id="store-menu-products"/);
   assert.match(root.text, />gambar kosong</);
+  assert.match(root.text, /id="change-password-button"/);
+  assert.match(root.text, /id="change-password-form"/);
   assert.match(root.text, /id="login-form" class="stack-form" autocomplete="off"/);
   assert.match(root.text, /name="email" type="email" autocomplete="off" required/);
   assert.match(root.text, /name="password" type="password" autocomplete="off" required/);
@@ -178,6 +180,44 @@ test("health and authentication protect the API", async () => {
     password: "wrong"
   });
   assert.equal(badLogin.status, 401);
+});
+
+test("users can change their password and the previous password and sessions are revoked", async () => {
+  await resetDatabase();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+
+  const wrongCurrentPassword = await request(app).post("/auth/change-password").set(auth).send({
+    current_password: "WrongPassword123!",
+    new_password: "AnotherPassword123!"
+  });
+  assert.equal(wrongCurrentPassword.status, 400);
+  assert.equal((await request(app).get("/products").set(auth)).status, 200);
+
+  const tooShort = await request(app).post("/auth/change-password").set(auth).send({
+    current_password: "Password123!",
+    new_password: "Short123!"
+  });
+  assert.equal(tooShort.status, 400);
+
+  const changed = await request(app).post("/auth/change-password").set(auth).send({
+    current_password: "Password123!",
+    new_password: "AnotherPassword123!"
+  });
+  assert.equal(changed.status, 200);
+  assert.equal((await request(app).get("/products").set(auth)).status, 401);
+
+  const oldPasswordLogin = await request(app).post("/auth/login").send({
+    email: "owner@test.local",
+    password: "Password123!"
+  });
+  assert.equal(oldPasswordLogin.status, 401);
+
+  const newPasswordLogin = await request(app).post("/auth/login").send({
+    email: "owner@test.local",
+    password: "AnotherPassword123!"
+  });
+  assert.equal(newPasswordLogin.status, 200);
 });
 
 test("staff orders retain contact details and cancellation reason", async () => {

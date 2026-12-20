@@ -58,11 +58,12 @@ Pesanan baru berstatus **Pending** sampai tim memverifikasi pembayaran. Pelangga
 ### Alur Owner/Admin
 
 1. Pilih **Masuk operasional** dan gunakan akun yang diberikan pengelola.
-2. Pada **Ringkasan**, tinjau pesanan terbaru, peringatan stok, insight operasional, prediksi, dan riwayat insight.
-3. Pada **Pesanan**, cari atau filter pesanan. Periksa detail dan bukti pembayaran sebelum mengonfirmasi. Pesanan terkonfirmasi menggunakan kuota dan memperbarui pencatatan stok sesuai resep; tandai selesai setelah proses pesanan selesai.
-4. Pada **Menu**, Owner dapat mengelola produk, harga, kuota, status aktif, foto produk, dan foto utama beranda. Foto produk menerima JPG, PNG, atau WebP hingga 2 MB; menu nonaktif tidak tampil di etalase.
-5. Pada **Bahan Baku**, catat stok masuk, keluar, atau penyesuaian; tinjau stok minimum dan kelola resep produk.
-6. Pada **Keuangan**, pilih rentang tanggal untuk meninjau omzet. Tab komisi berisi pengelolaan karyawan, perhitungan, dan riwayat komisi sesuai hak akses.
+2. Gunakan **Ganti Password** di menu samping untuk memperbarui password akun. Masukkan password saat ini dan password baru minimal 12 karakter; setelah berhasil, masuk kembali dengan password baru.
+3. Pada **Ringkasan**, tinjau pesanan terbaru, peringatan stok, insight operasional, prediksi, dan riwayat insight.
+4. Pada **Pesanan**, cari atau filter pesanan. Periksa detail dan bukti pembayaran sebelum mengonfirmasi. Pesanan terkonfirmasi menggunakan kuota dan memperbarui pencatatan stok sesuai resep; tandai selesai setelah proses pesanan selesai.
+5. Pada **Menu**, Owner dapat mengelola produk, harga, kuota, status aktif, foto produk, dan foto utama beranda. Foto produk menerima JPG, PNG, atau WebP hingga 2 MB; menu nonaktif tidak tampil di etalase.
+6. Pada **Bahan Baku**, catat stok masuk, keluar, atau penyesuaian; tinjau stok minimum dan kelola resep produk.
+7. Pada **Keuangan**, pilih rentang tanggal untuk meninjau omzet. Tab komisi berisi pengelolaan karyawan, perhitungan, dan riwayat komisi sesuai hak akses.
 
 ### Mencoba insight dan prediksi AI
 
@@ -89,6 +90,7 @@ Data historis yang diberi label sintetis hanya untuk demonstrasi, bukan transaks
 - Jika bootstrap menemui Owner demo bawaan (`owner@tewiwi.test`), bootstrap mengganti kredensialnya dengan nilai dari environment dan menghapus akun Admin demo bawaan.
 - Login dibatasi 10 percobaan per 15 menit per alamat IP; pesanan publik dibatasi 30 per jam per proses. Untuk beberapa replika, tambahkan rate-limit bersama di reverse proxy/WAF. CORS menggunakan allowlist, dan endpoint mengirim CSP serta header keamanan.
 - Token berlaku satu jam dan dicabut di server saat logout. Password untuk akun baru minimal 12 karakter; bootstrap Owner mensyaratkan 16 karakter.
+- Perubahan password memerlukan password saat ini, minimal 12 karakter untuk password baru, dan mencabut semua sesi aktif akun tersebut.
 - Konfigurasi `TRUST_PROXY` hanya boleh diisi jika jumlah/alamat proxy tepercaya diketahui. Pastikan reverse proxy mengaktifkan TLS dan membatasi akses jaringan/database.
 
 Untuk pemeriksaan lokal, jalankan `npm.cmd test`. Test suite juga memeriksa logout/revokasi token, rate limiting, header keamanan, validasi kuota dan kalkulasi stok berdasarkan contoh project plan.
@@ -175,6 +177,7 @@ Format error:
 | GET | `/health` | Pemeriksaan kesehatan |
 | POST | `/auth/login` | Login dan memperoleh JWT |
 | POST | `/auth/logout` | Logout stateless |
+| POST | `/auth/change-password` | Ganti password akun yang sedang login (memerlukan password saat ini) |
 | GET | `/products/public` | Menu aktif untuk etalase dan formulir pemesanan |
 | GET | `/storefront/public` | Pengaturan publik foto utama beranda |
 | PUT/DELETE | `/storefront/hero-image` | Unggah atau hapus foto utama beranda (autentikasi) |

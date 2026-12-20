@@ -65,6 +65,8 @@ input:focus, select:focus, textarea:focus { border-color: #839483; box-shadow: 0
 .sidebar-note { display: flex; gap: 10px; align-items: center; margin: 0 5px 16px; padding: 13px 10px; border: 1px solid var(--line); border-radius: 9px; }
 .note-dot { width: 8px; height: 8px; border-radius: 50%; background: #73a16f; box-shadow: 0 0 0 4px #edf4ea; }
 .sidebar-note strong, .sidebar-note small { display: block; }.sidebar-note strong { font-size: 11px; }.sidebar-note small { margin-top: 3px; color: var(--muted); font-size: 10px; }
+.sidebar-storefront { width: 100%; display: flex; gap: 12px; align-items: center; padding: 11px 12px; border: 0; border-radius: 8px; color: #81877f; background: transparent; text-align: left; font-size: 12px; }
+.sidebar-storefront:hover { color: var(--green-dark); background: #f5f4ee; }
 .logout-button { width: 100%; display: flex; gap: 12px; align-items: center; padding: 11px 12px; border: 0; background: transparent; color: #81877f; text-align: left; }
 .logout-button:hover { color: var(--red); }
 .main-content { min-height: 100vh; margin-left: 238px; }
@@ -1202,6 +1204,19 @@ input:focus, select:focus, textarea:focus { border-color: #839483; box-shadow: 0
 .order-action-modal > footer button { min-height: 31px; padding: 0 12px; font-size: 9px; }
 .order-action-modal > footer .button-primary.cancelled { background: #ad2020; }
 .order-action-modal > footer button:disabled { cursor: wait; opacity: .65; }
+.change-password-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(37,34,29,.5); }
+.change-password-dialog { width: min(430px, 100%); overflow: hidden; border: 1px solid #e8e2d9; border-radius: 12px; background: var(--paper); box-shadow: 0 18px 55px rgba(33,30,24,.25); }
+.change-password-dialog > header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 12px; }
+.change-password-dialog > header h2 { margin: 0; font: 600 18px "Playfair Display", serif; }
+.change-password-dialog > header p { margin: 5px 0 0; color: var(--muted); font-size: 10px; }
+.change-password-fields { display: grid; gap: 13px; padding: 4px 20px 16px; }
+.change-password-fields label { display: grid; gap: 6px; color: #5b5245; font-size: 10px; font-weight: 700; }
+.change-password-fields input { min-height: 38px; padding: 9px 11px; font-size: 11px; }
+.change-password-fields small { color: var(--muted); font-size: 9px; font-weight: 400; }
+.change-password-error { min-height: 0; margin: 0; color: var(--red); font-size: 10px; line-height: 1.5; }
+.change-password-error:empty { display: none; }
+.change-password-dialog > form > footer { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 20px; border-top: 1px solid #eeeae2; }
+.change-password-dialog > form > footer button { min-height: 36px; }
 .proof-load-state, .proof-load-error { width: 100%; min-height: 205px; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 18px; border: 1px solid #eeeae2; border-radius: 9px; background: #faf9f6; text-align: center; }
 .proof-load-state strong, .proof-load-error strong { color: #574b38; font-size: 11px; }
 .proof-load-state small { margin-top: 5px; color: #9a9286; font-size: 9px; }
