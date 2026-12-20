@@ -122,12 +122,13 @@ Aplikasi dapat dijalankan sebagai situs statis Netlify dengan API Express di Net
    ```
 
    Perintah ini memakai database Supabase yang ditunjuk `DATABASE_URL`. Jangan jalankan seed demo pada database publik.
-5. Commit dan push perubahan ke branch GitHub yang dipilih Netlify. Pengaturan build:
+5. Jika `password_hash` akun rusak, reset hanya akun yang dituju dengan `npm.cmd run reset:user-password`. Perintah ini memakai `DATABASE_URL` dari `.env`, meminta email akun, meminta password baru tanpa menampilkannya, lalu meminta konfirmasi sebelum menyimpan hash bcrypt baru dan mencabut sesi aktif. Jalankan di terminal interaktif; jangan masukkan password ke chat, command-line argument, atau file yang di-commit.
+6. Commit dan push perubahan ke branch GitHub yang dipilih Netlify. Pengaturan build:
    - Base directory: kosong
    - Build command: kosong
    - Publish directory: `public`
    - Functions directory: `netlify/functions`
-6. Di **Netlify → Site configuration → Environment variables**, tambahkan:
+7. Di **Netlify → Site configuration → Environment variables**, tambahkan:
    - `DATABASE_URL`: connection string pooler Supabase
    - `DATABASE_SSL_CA_BASE64`: sertifikat root Supabase dalam satu baris Base64. Buat nilainya dari PowerShell dengan `[Convert]::ToBase64String([IO.File]::ReadAllBytes(".\supabase-root.crt"))`.
    - `SUPABASE_URL`: project URL Supabase
@@ -135,7 +136,7 @@ Aplikasi dapat dijalankan sebagai situs statis Netlify dengan API Express di Net
    - `JWT_SECRET`: nilai acak minimal 32 byte
    - `CORS_ORIGIN`: URL situs Netlify, misalnya `https://nama-situs.netlify.app`. Ini origin publik, bukan kredensial; Netlify mengecualikan hanya key ini dari pemindaian secret.
    - `GEMINI_API_KEY`: opsional, jika ringkasan operasional AI akan memakai Gemini
-7. Deploy ulang. Uji `https://nama-situs.netlify.app/health`; respons harus menyatakan `status: "ok"` dan `payment_proof_mode: "signed-upload"`. Kemudian uji login dashboard, menu, unggah gambar, unggah bukti pembayaran, dan pelacakan pesanan sebelum membagikan situs demo.
+8. Deploy ulang. Uji `https://nama-situs.netlify.app/health`; respons harus menyatakan `status: "ok"` dan `payment_proof_mode: "signed-upload"`. Kemudian uji login dashboard, menu, unggah gambar, unggah bukti pembayaran, dan pelacakan pesanan sebelum membagikan situs demo.
 
 `netlify.toml` sudah menetapkan publish directory, Functions directory, dan rewrite endpoint API. Jangan impor `.env` ke Netlify; masukkan variabel yang diperlukan satu per satu dan jangan pernah menaruh service-role key di frontend.
 
